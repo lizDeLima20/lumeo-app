@@ -67,6 +67,9 @@ import { OnboardingView } from "../views/OnboardingView";
 import { ReaderView } from "../views/ReaderView";
 import { RegisterView } from "../views/RegisterView";
 import { SettingsView } from "../views/SettingsView";
+import { PremiumView } from "../views/PremiumView";
+import { PremiumManager } from "../monetization/PremiumManager";
+import { AdsController } from "../monetization/AdsController";
 import { CatalogExplorerView } from "../views/CatalogExplorerView";
 import { CatalogBookView } from "../views/CatalogBookView";
 import { CatalogGenreDialog } from "../views/CatalogGenreDialog";
@@ -129,12 +132,16 @@ export class App {
   private readonly auth = new AuthManager(this.api, this.storage, this.state);
   private readonly devices = new DeviceManager(this.api, this.storage, this.state);
   private readonly router: Router;
+  private readonly premium = new PremiumManager();
+  private readonly ads = new AdsController(this.premium);
   private headerView: HeaderView | null = null;
   private readonly connectivity = new ConnectivityManager();
   private readonly pwaInstall = new PwaInstallManager();
 
   public constructor(private readonly outlet: HTMLElement, private readonly headerRoot: HTMLElement, private readonly footerRoot: HTMLElement) {
     this.router = new Router(outlet);
+    // Free plan with ads, Premium without (verified by the server; see functions/).
+    this.router.onChange(route => this.ads.routeChanged(route));
     this.router.setGuard((route) => this.guardRoute(route));
     this.registerRoutes();
     this.state.subscribe(() => this.renderHeader());
@@ -163,6 +170,8 @@ export class App {
     this.configureLocalLibrary("personal"); await this.hydrateLibrary(false);
     this.state.authStatus = "LOCAL_LIBRARY_READY"; this.state.onboardingCompleted = true; this.state.notify();
     this.router.start("library");
+    void this.premium.start().then(() => this.ads.start()).then(() => this.ads.routeChanged(this.router.currentRoute))
+      .catch(error => console.warn(JSON.stringify({ event: "PREMIUM_START_FAILED", reason: error instanceof Error ? error.message : "unknown" })));
     this.comicPreparation = new ComicPreparationQueue(() => this.books.getAll(), id => this.localFileStore().get(id), () => this.router.currentRoute === "reader");
     void this.comicPreparation.start();
   }
@@ -257,6 +266,7 @@ export class App {
         added: (book) => this.addComicToLibrary(book),
         open: (bookId) => this.openLibraryBook(bookId) },
       () => this.router.navigate("collection-genre", { id: params.get("id") ?? "" })));
+    this.router.register("premium", () => new PremiumView(this.premium, () => this.router.navigate("library")));
     this.router.register("settings", () => new SettingsView(this.state, (theme) => void this.changeTheme(theme),new StoragePersistenceService(),new DesktopLibraryFolderService(this.database),
       !this.personalAndroid && this.state.currentUser ? { connections: new OneDriveConnections(new ExternalLibraryStorage(this.database), this.state.currentUser.id),
         open: source => this.router.navigate("import", { source }) } : undefined, this.pwaInstall));

@@ -48,6 +48,8 @@
         <receiver android:name=".ReadingReminderBootReceiver" android:exported="false">
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>
         </receiver>
+        <!-- AdMob application id: Google's test id unless a release is built with the real one. -->
+        <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="${admobAppId}" />
         <!-- Audiobooks keep playing with Lumeo in the background; Android shows the controls
              in the notification shade, on the lock screen and on headsets. -->
         <service

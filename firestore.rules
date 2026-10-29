@@ -1,0 +1,16 @@
+rules_version = '2';
+
+// Lumeo Premium. Only the Cloud Functions (Admin SDK, which bypasses these rules) write here:
+// the app can never grant itself Premium. A signed-in user may read only their own entitlement.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /entitlements/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+    // Purchase tokens, Hotmart buyers and anything else: server only.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -89,8 +89,12 @@ describe("I18nManager", () => {
       "ui.catalog.volume", "ui.catalog.volumeLabel", "ui.study.original", "drive.linkN", "reader.weight.normal",
       "reader.spacing.normal", "reader.paper.natural", "reader.layout", "reader.margin.normal", "reader.pomodoro.title",
       "reader.scan.original", "reader.scan.normal", "reader.pagination.reflow", "storage.local",
+      // "Lumeo Premium" is the product's name in every language.
+      "drawer.premium", "premium.title",
     ]);
     const ES_LEGITIMATE_MATCHES = new Set([
+      // Product name, and Spanish words identical to the Portuguese ones ("Restaurar compras", "Comprar", "Compras verificadas").
+      "drawer.premium", "premium.title", "premium.annual", "premium.restore", "premium.buy", "premium.restored",
       "google.title", "externalLibrary.title", "externalLibrary.settings", "externalLibrary.cancel", "externalLibrary.open",
       "import.remote.format", "import.remote.openExisting", "import.processing.library", "ui.comic.arc",
       "ui.catalog.sources.catalogFound", "ui.navigation.library", "ui.navigation.settings", "ui.book.edit", "ui.book.format",

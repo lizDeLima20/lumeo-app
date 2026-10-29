@@ -1,6 +1,6 @@
 import { BaseView } from "../views/BaseView";
 
-export type RouteName = "login" | "register" | "privacy" | "onboarding" | "home" | "library" | "explore" | "catalog-book" | "catalog-admin" | "genre" | "settings" | "device-conflict" | "import" | "book" | "reader" | "edit-book" | "audiobooks" | "collection" | "collection-genre" | "comic";
+export type RouteName = "login" | "register" | "privacy" | "onboarding" | "home" | "library" | "explore" | "catalog-book" | "catalog-admin" | "genre" | "settings" | "device-conflict" | "import" | "book" | "reader" | "edit-book" | "audiobooks" | "collection" | "collection-genre" | "comic" | "premium";
 type ViewFactory = (params: URLSearchParams) => BaseView;
 
 export class Router {
@@ -9,6 +9,7 @@ export class Router {
   private activeRoute: RouteName | null = null;
   private activeParameters = new URLSearchParams();
   private guard: (route: RouteName) => RouteName = (route) => route;
+  private readonly changeListeners = new Set<(route: RouteName) => void>();
 
   public constructor(private readonly outlet: HTMLElement) {}
 
@@ -35,6 +36,8 @@ export class Router {
   /** Repaints chrome after an interface-locale switch without changing URL or state. */
   public refresh(): void { if (this.activeRoute) this.render(this.activeRoute, new URLSearchParams(this.activeParameters)); }
   public get currentRoute(): RouteName | null { return this.activeRoute; }
+  /** Told after every screen change (the free plan's banner follows it). */
+  public onChange(listener: (route: RouteName) => void): () => void { this.changeListeners.add(listener); return () => this.changeListeners.delete(listener); }
 
   private renderFromLocation(fallback: RouteName): void {
     const params = new URLSearchParams(window.location.search);
@@ -61,5 +64,6 @@ export class Router {
     this.activeView = factory(params);
     this.activeView.mount(this.outlet);
     window.scrollTo({ top: 0, behavior: "smooth" });
+    this.changeListeners.forEach(listener => listener(route));
   }
 }

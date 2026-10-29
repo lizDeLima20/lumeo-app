@@ -14,8 +14,8 @@ android {
         applicationId "com.lumeo.reader"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode 4
+        versionName "1.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -30,6 +30,16 @@ android {
     def releaseSigningFile = file(System.getenv('LUMEO_RELEASE_KEYSTORE_PROPERTIES') ?: "${System.getProperty('user.home')}/.lumeo/release/keystore.properties")
     def releaseSigning = new Properties()
     if (releaseSigningFile.isFile()) releaseSigningFile.withInputStream { releaseSigning.load(it) }
+    // AdMob. Debug builds always use Google's official test ids. Release builds read the real ids
+    // from ~/.lumeo/admob.properties (appId, bannerId, enabled) - or LUMEO_ADMOB_PROPERTIES - and
+    // show ads only with enabled=true there; without it a release build has ads off.
+    def admobFile = file(System.getenv('LUMEO_ADMOB_PROPERTIES') ?: "${System.getProperty('user.home')}/.lumeo/admob.properties")
+    def admob = new Properties()
+    if (admobFile.isFile()) admobFile.withInputStream { admob.load(it) }
+    def admobTestAppId = 'ca-app-pub-3940256099942544~3347511713'
+    def admobTestBannerId = 'ca-app-pub-3940256099942544/9214589741'
+    def admobRealReady = admob.getProperty('appId') && admob.getProperty('bannerId') && admob.getProperty('enabled') == 'true'
+    defaultConfig.manifestPlaceholders = [admobAppId: admobTestAppId]
     signingConfigs {
         if (releaseSigning.getProperty('storeFile')) {
             release {
@@ -59,9 +69,14 @@ android {
                 throw new GradleException('LUMEO_GOOGLE_TEST_WEB_CLIENT_ID has an invalid format')
             }
             resValue 'string', 'lumeo_test_web_client_id', testWebClient
+            resValue 'string', 'lumeo_admob_banner_id', admobTestBannerId
+            resValue 'bool', 'lumeo_ads_enabled', 'true'
         }
         release {
             if (signingConfigs.findByName('release')) signingConfig signingConfigs.release
+            manifestPlaceholders = [admobAppId: admobRealReady ? admob.getProperty('appId') : admobTestAppId]
+            resValue 'string', 'lumeo_admob_banner_id', admobRealReady ? admob.getProperty('bannerId') : ''
+            resValue 'bool', 'lumeo_ads_enabled', admobRealReady ? 'true' : 'false'
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
@@ -103,6 +118,13 @@ dependencies {
     implementation "androidx.media3:media3-session:1.4.1"
     implementation "androidx.media3:media3-datasource:1.4.1"
     implementation "androidx.media3:media3-database:1.4.1"
+    // Monetization: ads for the free plan (with Google's consent form, UMP) and Play Billing for
+    // Premium. Purchases are verified by Cloud Functions (functions/) before Premium is granted.
+    // 24.9.x is the newest line that still supports minSdk 23 (25.x needs Android 7).
+    implementation "com.google.android.gms:play-services-ads:24.9.0"
+    implementation "com.google.android.ump:user-messaging-platform:4.0.0"
+    implementation "com.android.billingclient:billing:9.1.0"
+    implementation "com.google.firebase:firebase-functions"
     implementation "com.microsoft.onnxruntime:onnxruntime-android:1.20.0"
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"

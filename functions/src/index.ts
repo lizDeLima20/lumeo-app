@@ -1,0 +1,163 @@
+import { timingSafeEqual } from "node:crypto";
+import { initializeApp } from "firebase-admin/app";
+import { FieldValue, getFirestore } from "firebase-admin/firestore";
+import { setGlobalOptions } from "firebase-functions/v2";
+import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
+import { onMessagePublished } from "firebase-functions/v2/pubsub";
+import { defineSecret, defineString } from "firebase-functions/params";
+import { logger } from "firebase-functions";
+import { GoogleAuth } from "google-auth-library";
+import {
+  PRODUCTS, accountTag, evaluateLifetime, evaluateSubscription, hashEmail, hashToken, hotmartStatus, resolveEntitlement,
+  type EntitlementRecord, type PlayProductPurchase, type PlaySubscription,
+} from "./entitlement";
+
+/**
+ * Lumeo Premium on the existing Firebase project (lumeo-leitor). The app never decides Premium:
+ * these functions read Google Play (Developer API) and Hotmart, and write entitlements/{uid},
+ * which Firestore rules let only its owner read and nobody but the server write.
+ *
+ * Access to the Play Developer API uses the functions' own service account, invited in Play
+ * Console; no key file exists in this project.
+ */
+initializeApp();
+setGlobalOptions({ region: "southamerica-east1", maxInstances: 10 });
+
+const PACKAGE_NAME = defineString("PLAY_PACKAGE_NAME", { default: "com.lumeo.reader" });
+const RTDN_TOPIC = "play-billing";
+/** Hotmart product ids that give Lumeo Premium, comma separated (other products are ignored). */
+const HOTMART_PRODUCT_IDS = defineString("HOTMART_PRODUCT_IDS", { default: "" });
+const HOTMART_HOTTOK = defineSecret("HOTMART_HOTTOK");
+
+const db = () => getFirestore();
+const auth = new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/androidpublisher"] });
+const playApi = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications";
+
+async function play<T>(path: string, method: "GET" | "POST" = "GET"): Promise<T> {
+  const client = await auth.getClient();
+  const response = await client.request<T>({ url: `${playApi}/${encodeURIComponent(PACKAGE_NAME.value())}/${path}`, method });
+  return response.data;
+}
+const getSubscription = (token: string) => play<PlaySubscription>(`purchases/subscriptionsv2/tokens/${encodeURIComponent(token)}`);
+const getLifetime = (productId: string, token: string) => play<PlayProductPurchase>(`purchases/products/${encodeURIComponent(productId)}/tokens/${encodeURIComponent(token)}`);
+const ackSubscription = (productId: string, token: string) => play(`purchases/subscriptions/${encodeURIComponent(productId)}/tokens/${encodeURIComponent(token)}:acknowledge`, "POST");
+const ackLifetime = (productId: string, token: string) => play(`purchases/products/${encodeURIComponent(productId)}/tokens/${encodeURIComponent(token)}:acknowledge`, "POST");
+
+type Kind = "subscription" | "lifetime";
+interface PurchaseLink { uid: string; kind: Kind; productId: string; token: string; updatedAt: FirebaseFirestore.FieldValue }
+
+/** A purchase token belongs to the first account that verified it; never to two. */
+async function linkToken(uid: string, kind: Kind, productId: string, token: string): Promise<void> {
+  const ref = db().collection("playPurchases").doc(hashToken(token));
+  await db().runTransaction(async transaction => {
+    const current = await transaction.get(ref);
+    if (current.exists && current.get("uid") !== uid) throw new HttpsError("permission-denied", "PURCHASE_BELONGS_TO_ANOTHER_ACCOUNT");
+    transaction.set(ref, { uid, kind, productId, token, updatedAt: FieldValue.serverTimestamp() } satisfies PurchaseLink, { merge: true });
+  });
+}
+
+/** Re-reads one purchase from Play and stores its verdict for the owner. */
+async function refreshPurchase(uid: string, kind: Kind, productId: string, token: string): Promise<void> {
+  const ref = db().collection("entitlements").doc(uid), tokenHash = hashToken(token);
+  if (kind === "subscription") {
+    const verdict = evaluateSubscription(await getSubscription(token));
+    if (verdict.ownerTag && verdict.ownerTag !== accountTag(uid)) throw new HttpsError("permission-denied", "PURCHASE_BELONGS_TO_ANOTHER_ACCOUNT");
+    if (verdict.needsAck && verdict.productId) await ackSubscription(verdict.productId, token);
+    await ref.set({ playSubscription: { productId: verdict.productId, expiresAt: verdict.expiresAt, active: verdict.active, state: verdict.state, tokenHash }, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  } else {
+    const verdict = evaluateLifetime(await getLifetime(productId, token));
+    if (verdict.ownerTag && verdict.ownerTag !== accountTag(uid)) throw new HttpsError("permission-denied", "PURCHASE_BELONGS_TO_ANOTHER_ACCOUNT");
+    if (verdict.needsAck) await ackLifetime(productId, token);
+    await ref.set({ playLifetime: { productId, active: verdict.active, tokenHash }, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  }
+}
+
+/** Hotmart buyers keep Premium on the Lumeo account with the same, verified e-mail. */
+async function refreshHotmart(uid: string, email: string | undefined, verified: boolean): Promise<void> {
+  if (!email || !verified) return;
+  const buyer = await db().collection("hotmartBuyers").doc(hashEmail(email)).get();
+  await db().collection("entitlements").doc(uid).set({ hotmart: { active: buyer.exists && buyer.get("status") === "approved" }, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+}
+
+async function entitlementOf(uid: string) {
+  const record = (await db().collection("entitlements").doc(uid).get()).data() as EntitlementRecord | undefined;
+  return resolveEntitlement(record);
+}
+
+function requireUser(request: { auth?: { uid: string; token: { email?: string; email_verified?: boolean } } }) {
+  if (!request.auth) throw new HttpsError("unauthenticated", "SIGN_IN_REQUIRED");
+  return request.auth;
+}
+
+/** Called by the app right after a purchase (and on restore): verify, acknowledge, grant. */
+export const verifyPlayPurchase = onCall({ enforceAppCheck: false }, async request => {
+  const user = requireUser(request);
+  const { productId, purchaseToken, kind } = (request.data ?? {}) as { productId?: unknown; purchaseToken?: unknown; kind?: unknown };
+  if (typeof purchaseToken !== "string" || purchaseToken.length < 10 || purchaseToken.length > 4096) throw new HttpsError("invalid-argument", "INVALID_TOKEN");
+  if (kind !== "subscription" && kind !== "lifetime") throw new HttpsError("invalid-argument", "INVALID_KIND");
+  const known = kind === "subscription" ? PRODUCTS.subscriptions : PRODUCTS.lifetime;
+  if (typeof productId !== "string" || !known.includes(productId)) throw new HttpsError("invalid-argument", "UNKNOWN_PRODUCT");
+  await linkToken(user.uid, kind, productId, purchaseToken);
+  try { await refreshPurchase(user.uid, kind, productId, purchaseToken); }
+  catch (error) {
+    if (error instanceof HttpsError) throw error;
+    logger.error("PLAY_VERIFY_FAILED", { kind, productId, reason: error instanceof Error ? error.message : "unknown" });
+    throw new HttpsError("unavailable", "PLAY_VERIFY_FAILED");
+  }
+  return entitlementOf(user.uid);
+});
+
+/** The app's Premium state, asked at start and after restoring purchases. */
+export const getEntitlement = onCall(async request => {
+  const user = requireUser(request);
+  await refreshHotmart(user.uid, user.token.email, user.token.email_verified === true);
+  const current = await entitlementOf(user.uid);
+  // A subscription past its stored expiry may have renewed without a notification reaching us.
+  if (!current.premium) {
+    const links = await db().collection("playPurchases").where("uid", "==", user.uid).where("kind", "==", "subscription").limit(5).get();
+    for (const link of links.docs) await refreshPurchase(user.uid, "subscription", link.get("productId"), link.get("token")).catch(error => logger.warn("PLAY_REFRESH_FAILED", { reason: error instanceof Error ? error.message : "unknown" }));
+  }
+  return entitlementOf(user.uid);
+});
+
+/** Real-time developer notifications from Play (Pub/Sub topic "play-billing"): renewals,
+ *  cancellations, expirations, refunds and revocations reach the owner's entitlement. */
+export const playBillingNotifications = onMessagePublished(RTDN_TOPIC, async event => {
+  const message = event.data.message.json as {
+    packageName?: string; testNotification?: unknown;
+    subscriptionNotification?: { purchaseToken?: string };
+    oneTimeProductNotification?: { purchaseToken?: string; sku?: string };
+    voidedPurchaseNotification?: { purchaseToken?: string; productType?: number };
+  };
+  if (message.testNotification) { logger.info("RTDN_TEST_NOTIFICATION"); return; }
+  if (message.packageName && message.packageName !== PACKAGE_NAME.value()) return;
+  const token = message.subscriptionNotification?.purchaseToken ?? message.oneTimeProductNotification?.purchaseToken ?? message.voidedPurchaseNotification?.purchaseToken;
+  if (!token) return;
+  const link = await db().collection("playPurchases").doc(hashToken(token)).get();
+  if (!link.exists) { logger.info("RTDN_UNKNOWN_TOKEN"); return; } // the app verifies it when the user opens it
+  const uid = link.get("uid") as string, kind = link.get("kind") as Kind, productId = link.get("productId") as string;
+  if (message.voidedPurchaseNotification) {
+    // Refunded or charged back: the purchase stops giving Premium at once.
+    const field = kind === "subscription" ? "playSubscription.active" : "playLifetime.active";
+    await db().collection("entitlements").doc(uid).update({ [field]: false, updatedAt: FieldValue.serverTimestamp() }).catch(() => undefined);
+    logger.info("RTDN_VOIDED", { kind });
+    return;
+  }
+  await refreshPurchase(uid, kind, productId, token);
+});
+
+/** Hotmart purchase webhook (v2). Stores only a hash of the buyer's e-mail and the status. */
+export const hotmartWebhook = onRequest({ secrets: [HOTMART_HOTTOK] }, async (request, response) => {
+  if (request.method !== "POST") { response.status(405).end(); return; }
+  const sent = Buffer.from(String(request.get("X-HOTMART-HOTTOK") ?? request.body?.hottok ?? ""));
+  const expected = Buffer.from(HOTMART_HOTTOK.value());
+  if (!expected.length || sent.length !== expected.length || !timingSafeEqual(sent, expected)) { response.status(401).end(); return; }
+  const body = request.body as { event?: string; data?: { buyer?: { email?: string }; product?: { id?: number | string } } };
+  const allowed = HOTMART_PRODUCT_IDS.value().split(",").map(value => value.trim()).filter(Boolean);
+  const productId = String(body.data?.product?.id ?? "");
+  const status = hotmartStatus(body.event), email = body.data?.buyer?.email;
+  if (!status || !email || !allowed.includes(productId)) { response.status(200).json({ ignored: true }); return; }
+  await db().collection("hotmartBuyers").doc(hashEmail(email)).set({ status, productId, event: body.event, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  logger.info("HOTMART_EVENT", { status });
+  response.status(200).json({ ok: true });
+});

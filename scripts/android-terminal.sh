@@ -74,6 +74,37 @@ release_apk() {
   sha256sum "$output"
 }
 
+# Android App Bundle for Google Play, signed with the UPLOAD key (~/.lumeo/upload). Play App Signing
+# re-signs it with the Lumeo app signing key (the release key above, enrolled in Play Console),
+# so installs from Play and from the APK stay one and the same app.
+bundle_aab() {
+  local properties="${LUMEO_UPLOAD_KEYSTORE_PROPERTIES:-$HOME/.lumeo/upload/keystore.properties}"
+  local aab_path="$project_root/android/app/build/outputs/bundle/release/app-release.aab"
+  # One file per version (Lumeo-PlayStore-v<name>-<code>.aab); an existing bundle is never replaced.
+  local version_code version_name output
+  version_code="$(sed -n 's/^[[:space:]]*versionCode[[:space:]]\+\([0-9]\+\).*/\1/p' "$project_root/android/app/build.gradle" | head -1)"
+  version_name="$(sed -n 's/^[[:space:]]*versionName[[:space:]]\+"\([^"]*\)".*/\1/p' "$project_root/android/app/build.gradle" | head -1)"
+  output="${LUMEO_BUNDLE_OUTPUT:-$HOME/Downloads/Lumeo-PlayStore-v${version_name}-${version_code}.aab}"
+  test -f "$properties" || { echo "Chave de upload não encontrada: $properties" >&2; exit 1; }
+  test ! -e "$output" || { echo "Já existe $output; aumente o versionCode ou escolha outro LUMEO_BUNDLE_OUTPUT." >&2; exit 1; }
+  sync_android
+  cd "$project_root/android"
+  rm -f "$aab_path"
+  LUMEO_RELEASE_KEYSTORE_PROPERTIES="$properties" ./gradlew --no-daemon bundleRelease
+  test -f "$aab_path" || { echo "AAB não foi gerado." >&2; exit 1; }
+  # The bundle must carry the upload certificate - never the release or the debug key.
+  local store alias aab_sha key_sha
+  store="$(grep '^storeFile=' "$properties" | cut -d= -f2-)"; alias="$(grep '^keyAlias=' "$properties" | cut -d= -f2-)"
+  jarsigner -verify "$aab_path" >/dev/null 2>&1 || { echo "Assinatura do AAB inválida." >&2; exit 1; }
+  aab_sha="$(keytool -printcert -jarfile "$aab_path" 2>/dev/null | sed -n 's/^[[:space:]]*SHA256: //p' | head -1 | tr -d ':' | tr 'A-F' 'a-f')"
+  key_sha="$(LUMEO_KS_PASS="$(grep '^storePassword=' "$properties" | cut -d= -f2-)" keytool -list -v -keystore "$store" -alias "$alias" -storepass:env LUMEO_KS_PASS 2>/dev/null | sed -n 's/^[[:space:]]*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f')"
+  [[ -n "$aab_sha" && "$aab_sha" == "$key_sha" ]] || { echo "O certificado do AAB não é o da chave de upload." >&2; exit 1; }
+  mkdir -p "$(dirname "$output")"
+  cp "$aab_path" "$output"
+  echo "AAB=$output"
+  sha256sum "$output"
+}
+
 require_device() {
   local device_count
   device_count="$(adb devices | awk 'NR>1 && $2 == "device" { count++ } END { print count + 0 }')"
@@ -100,6 +131,7 @@ case "${1:-}" in
   sync) sync_android ;;
   build) build_apk ;;
   release) release_apk ;;
+  bundle) bundle_aab ;;
   install) install_apk ;;
   logs)
     require_device

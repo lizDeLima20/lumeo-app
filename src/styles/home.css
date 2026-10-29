@@ -213,3 +213,23 @@
 @media (prefers-reduced-motion: reduce) {
   .audiobook-turntable__record,.audiobook-lp__disc,.audiobook-turntable__arm { animation:none !important; transition-duration:.01ms !important; }
 }
+
+/* Lumeo Premium. Same cards and colours as the rest of the app; the free plan's banner (a native
+   view above the bottom navigation) keeps the page's last items visible through --lumeo-ad-height. */
+#app { padding-bottom: var(--lumeo-ad-height, 0px); }
+.premium-view { display: grid; gap: 1rem; padding-bottom: 2rem; }
+.premium-view__header { display: grid; gap: .35rem; }
+.premium-view__status { min-height: 1.2rem; margin: 0; color: var(--color-muted); font-weight: 700; }
+.premium-view__status.is-premium { color: #e8c27c; }
+.premium-view__plans { display: grid; gap: .8rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }
+.premium-plan { display: grid; align-content: start; gap: .5rem; min-width: 0; padding: 1rem; border: 1px solid var(--color-border); border-radius: 1rem; background: var(--color-surface); }
+.premium-plan--annual, .premium-plan--lifetime { border-color: rgba(232, 194, 124, .45); }
+.premium-plan__name { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
+.premium-plan__text { margin: 0; color: var(--color-muted); font-size: .88rem; line-height: 1.45; overflow-wrap: anywhere; }
+.premium-plan__price { margin: .1rem 0 0; color: #e8c27c; font-size: 1.15rem; font-weight: 850; }
+.premium-plan__current { margin: 0; color: var(--color-muted); font-size: .8rem; font-weight: 750; }
+.premium-plan__buy { width: 100%; margin-top: .3rem; }
+.premium-view__note { min-height: 1.2rem; margin: 0; color: var(--color-muted); font-size: .88rem; overflow-wrap: anywhere; }
+.premium-view__actions { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+.premium-view__actions .button { flex: 1 1 14rem; min-width: 0; }
+.premium-view__terms { margin: 0; color: var(--color-muted); font-size: .75rem; line-height: 1.45; }
