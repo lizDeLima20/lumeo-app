@@ -63,11 +63,15 @@ public class LumeoBillingPlugin extends Plugin implements PurchasesUpdatedListen
     }
 
     private void connected(Runnable action, PluginCall call) {
+        connected(action, code -> call.reject("Google Play Billing indisponível.", "BILLING_UNAVAILABLE_" + code));
+    }
+
+    private void connected(Runnable action, java.util.function.IntConsumer failed) {
         if (client.isReady()) { action.run(); return; }
         client.startConnection(new BillingClientStateListener() {
             @Override public void onBillingSetupFinished(@NonNull BillingResult result) {
                 if (result.getResponseCode() == BillingClient.BillingResponseCode.OK) action.run();
-                else call.reject("Google Play Billing indisponível.", "BILLING_UNAVAILABLE_" + result.getResponseCode());
+                else failed.accept(result.getResponseCode());
             }
             @Override public void onBillingServiceDisconnected() { Log.w(TAG, "billing.disconnected"); }
         });
@@ -139,11 +143,11 @@ public class LumeoBillingPlugin extends Plugin implements PurchasesUpdatedListen
     public void onPurchasesUpdated(@NonNull BillingResult result, List<Purchase> purchases) {
         int code = result.getResponseCode();
         if (code == BillingClient.BillingResponseCode.USER_CANCELED) { finishPurchase(null, "CANCELED"); return; }
-        if (code == BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED) { restoreAll(purchaseCall); purchaseCall = null; return; }
+        if (code == BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED) { PluginCall call = purchaseCall; purchaseCall = null; restoreAll(call); return; }
         if (code != BillingClient.BillingResponseCode.OK || purchases == null) { finishPurchase(null, "PURCHASE_" + code); return; }
         for (Purchase purchase : purchases) {
             if (purchase.getPurchaseState() == Purchase.PurchaseState.PENDING) { finishPurchase(new JSObject().put("pending", true), null); return; }
-            if (purchase.getPurchaseState() == Purchase.PurchaseState.PURCHASED) { verify(purchase, purchaseCall); purchaseCall = null; return; }
+            if (purchase.getPurchaseState() == Purchase.PurchaseState.PURCHASED) { PluginCall call = purchaseCall; purchaseCall = null; verify(purchase, call, null); return; }
         }
         finishPurchase(null, "NO_PURCHASE");
     }
@@ -155,8 +159,9 @@ public class LumeoBillingPlugin extends Plugin implements PurchasesUpdatedListen
         call.release(getBridge());
     }
 
-    /** Sends one purchase to the server; the server acknowledges it and answers with the entitlement. */
-    private void verify(Purchase purchase, PluginCall call) {
+    /** Sends one purchase to the server; the server acknowledges it and answers with the entitlement.
+     *  `then` runs afterwards whatever the answer (used to verify several in turn). */
+    private void verify(Purchase purchase, PluginCall call, Runnable then) {
         String productId = purchase.getProducts().isEmpty() ? "" : purchase.getProducts().get(0);
         ProductDetails product = details.get(productId);
         String kind = product != null && BillingClient.ProductType.SUBS.equals(product.getProductType()) ? "subscription" : (productId.contains("lifetime") ? "lifetime" : "subscription");
@@ -168,41 +173,67 @@ public class LumeoBillingPlugin extends Plugin implements PurchasesUpdatedListen
                 remember(entitlement);
                 notifyListeners("premium", entitlement);
                 if (call != null) { call.resolve(entitlement); call.release(getBridge()); }
+                if (then != null) then.run();
             } else {
                 Exception error = task.getException();
                 String code = error instanceof FirebaseFunctionsException ? ((FirebaseFunctionsException) error).getCode().name() : "VERIFY_FAILED";
                 Log.w(TAG, "billing.verify failed " + code);
                 // Not acknowledged: Play refunds it after three days if the server never confirms it.
                 if (call != null) { call.reject("Não foi possível confirmar a compra agora.", "VERIFY_" + code); call.release(getBridge()); }
+                if (then != null) then.run();
             }
         });
+    }
+
+    /** Owned purchases (subscriptions and lifetime) as Play reports them on this device. */
+    private void owned(java.util.function.Consumer<List<Purchase>> found) {
+        client.queryPurchasesAsync(QueryPurchasesParams.newBuilder().setProductType(BillingClient.ProductType.SUBS).build(), (subsResult, subs) ->
+            client.queryPurchasesAsync(QueryPurchasesParams.newBuilder().setProductType(BillingClient.ProductType.INAPP).build(), (inappResult, inapp) -> {
+                List<Purchase> owned = new ArrayList<>();
+                for (Purchase purchase : subs) if (purchase.getPurchaseState() == Purchase.PurchaseState.PURCHASED) owned.add(purchase);
+                for (Purchase purchase : inapp) if (purchase.getPurchaseState() == Purchase.PurchaseState.PURCHASED) owned.add(purchase);
+                found.accept(owned);
+            }));
+    }
+
+    /** Verifies each purchase in turn, then runs `done`. */
+    private void verifyEach(List<Purchase> purchases, int index, Runnable done) {
+        if (index >= purchases.size()) { done.run(); return; }
+        verify(purchases.get(index), null, () -> verifyEach(purchases, index + 1, done));
     }
 
     /** Restores purchases made on this Google account (new phone, reinstall). */
     @PluginMethod
     public void restore(PluginCall call) { restoreAll(call); }
 
+    /** Every owned purchase goes to the server; the answer is the entitlement after all of them. */
     private void restoreAll(PluginCall call) {
         if (call == null) return;
-        connected(() -> client.queryPurchasesAsync(QueryPurchasesParams.newBuilder().setProductType(BillingClient.ProductType.SUBS).build(), (subsResult, subs) ->
-            client.queryPurchasesAsync(QueryPurchasesParams.newBuilder().setProductType(BillingClient.ProductType.INAPP).build(), (inappResult, inapp) -> {
-                List<Purchase> owned = new ArrayList<>();
-                for (Purchase purchase : subs) if (purchase.getPurchaseState() == Purchase.PurchaseState.PURCHASED) owned.add(purchase);
-                for (Purchase purchase : inapp) if (purchase.getPurchaseState() == Purchase.PurchaseState.PURCHASED) owned.add(purchase);
-                if (owned.isEmpty()) { entitlementFromServer(call); return; }
-                for (int i = 0; i < owned.size(); i++) verify(owned.get(i), i == owned.size() - 1 ? call : null);
-            })), call);
+        connected(() -> owned(purchases -> verifyEach(purchases, 0, () -> entitlementFromServer(call))), call);
     }
 
-    /** The Premium state as the server knows it now (Play and Hotmart). */
+    /**
+     * The Premium state as the server knows it now (Play and Hotmart). Purchases this device still
+     * has unconfirmed (a pending payment that went through, or a verification that failed earlier)
+     * are sent first: Play refunds a purchase not acknowledged within three days.
+     */
     @PluginMethod
-    public void entitlement(PluginCall call) { entitlementFromServer(call); }
+    public void entitlement(PluginCall call) {
+        if (FirebaseAuth.getInstance().getCurrentUser() == null) { entitlementFromServer(call); return; }
+        connected(() -> owned(purchases -> {
+            List<Purchase> unconfirmed = new ArrayList<>();
+            for (Purchase purchase : purchases) if (!purchase.isAcknowledged()) unconfirmed.add(purchase);
+            verifyEach(unconfirmed, 0, () -> entitlementFromServer(call));
+        }), code -> entitlementFromServer(call));
+    }
 
     private void entitlementFromServer(PluginCall call) {
         if (FirebaseAuth.getInstance().getCurrentUser() == null) { call.resolve(cached()); return; }
         FirebaseFunctions.getInstance(REGION).getHttpsCallable("getEntitlement").call().addOnCompleteListener(task -> {
             if (task.isSuccessful()) { JSObject value = entitlement(task.getResult().getData()); remember(value); call.resolve(value); }
             else { JSObject offline = cached(); offline.put("offline", true); call.resolve(offline); }
+            // Calls kept alive for the purchase sheet end here (harmless for the others).
+            call.release(getBridge());
         });
     }
 

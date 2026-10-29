@@ -31,10 +31,20 @@ it("compra vitalícia vale quando paga; pendente ou cancelada não", () => {
 });
 
 it("vitalício e Hotmart valem sem prazo; assinatura só até expirar", () => {
-  assert.equal(resolveEntitlement({ playLifetime: { productId: "lumeo_premium_lifetime", active: true, tokenHash: "x" } }, now).source, "play_lifetime");
+  assert.equal(resolveEntitlement({ playLifetimes: { x: { productId: "lumeo_premium_lifetime", active: true } } }, now).source, "play_lifetime");
   assert.equal(resolveEntitlement({ hotmart: { active: true } }, now).premium, true);
-  assert.equal(resolveEntitlement({ playSubscription: { productId: "lumeo_premium", expiresAt: past, active: true, state: "SUBSCRIPTION_STATE_ACTIVE", tokenHash: "x" } }, now).premium, false);
+  assert.equal(resolveEntitlement({ playSubscriptions: { x: { productId: "lumeo_premium", expiresAt: past, active: true, state: "SUBSCRIPTION_STATE_ACTIVE" } } }, now).premium, false);
   assert.equal(resolveEntitlement(undefined, now).premium, false);
+});
+
+it("uma assinatura antiga ou vencida nunca desliga a assinatura paga agora", () => {
+  const record = { playSubscriptions: {
+    antiga: { productId: "lumeo_premium", expiresAt: past, active: false, state: "SUBSCRIPTION_STATE_EXPIRED" },
+    atual: { productId: "lumeo_premium", expiresAt: future, active: true, state: "SUBSCRIPTION_STATE_ACTIVE" },
+  } };
+  assert.deepEqual(resolveEntitlement(record, now), { premium: true, source: "play_subscription", expiresAt: future });
+  // Revogar uma (reembolso) não toca nas outras.
+  assert.equal(resolveEntitlement({ playSubscriptions: { ...record.playSubscriptions, atual: { ...record.playSubscriptions.atual, active: false } } }, now).premium, false);
 });
 
 it("eventos da Hotmart: aprovação libera, reembolso e chargeback revogam", () => {

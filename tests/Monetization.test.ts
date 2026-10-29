@@ -91,6 +91,17 @@ it("o banner aparece só para o plano gratuito, nas telas de navegação e com c
   assert.deepEqual([...MONETIZATION.adRoutes], ["home", "library", "explore"]);
 });
 
+it("se o leitor abre enquanto o banner carrega, o banner sai em seguida", async () => {
+  const premium = new PremiumManager(billing({ premium: false }).plugin as never); await premium.start();
+  const ads = adsFake(); let release!: () => void;
+  ads.plugin.showBanner = () => new Promise(resolve => { release = () => resolve({ height: 60 }); });
+  const page = root(), controller = new AdsController(premium, ads.plugin as never, page.element);
+  await controller.start(); controller.routeChanged("library"); await tick();
+  controller.routeChanged("reader"); await tick();
+  release(); await tick(); await tick();
+  assert.equal(ads.calls.at(-1), "hide"); assert.equal(page.vars.get("--lumeo-ad-height"), "0px");
+});
+
 it("com Premium o banner é destruído; sem consentimento ou sem IDs reais ele nunca aparece", async () => {
   const premium = new PremiumManager(billing({ premium: true, source: "hotmart" }).plugin as never); await premium.start();
   const ads = adsFake(), controller = new AdsController(premium, ads.plugin as never, root().element);

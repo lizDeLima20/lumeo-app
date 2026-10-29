@@ -77,10 +77,16 @@ export function hotmartStatus(event: unknown): "approved" | "revoked" | null {
   }
 }
 
-/** What is stored per user in entitlements/{uid}; each source is kept apart. */
+export interface SubscriptionRecord { productId: string | null; expiresAt: string | null; active: boolean; state: string }
+export interface LifetimeRecord { productId: string; active: boolean }
+/**
+ * What is stored per user in entitlements/{uid}. Each Play purchase is kept under its own token
+ * hash, so an old or expired subscription (a user who subscribed again) can never overwrite the
+ * one being paid for now.
+ */
 export interface EntitlementRecord {
-  playSubscription?: { productId: string | null; expiresAt: string | null; active: boolean; state: string; tokenHash: string };
-  playLifetime?: { productId: string; active: boolean; tokenHash: string };
+  playSubscriptions?: Record<string, SubscriptionRecord>;
+  playLifetimes?: Record<string, LifetimeRecord>;
   hotmart?: { active: boolean };
 }
 
@@ -88,11 +94,12 @@ export interface Entitlement { premium: boolean; source: "play_lifetime" | "hotm
 
 /** Premium if any source is active; a lifetime source wins over a subscription that expires. */
 export function resolveEntitlement(record: EntitlementRecord | undefined, now = Date.now()): Entitlement {
-  if (record?.playLifetime?.active) return { premium: true, source: "play_lifetime", expiresAt: null };
+  if (Object.values(record?.playLifetimes ?? {}).some(item => item.active)) return { premium: true, source: "play_lifetime", expiresAt: null };
   if (record?.hotmart?.active) return { premium: true, source: "hotmart", expiresAt: null };
-  const subscription = record?.playSubscription;
-  if (subscription?.active && subscription.expiresAt && Date.parse(subscription.expiresAt) > now) {
-    return { premium: true, source: "play_subscription", expiresAt: subscription.expiresAt };
-  }
+  // Any subscription still paid for counts; the one that runs longest gives the date shown.
+  const latest = Object.values(record?.playSubscriptions ?? {})
+    .filter(item => item.active && item.expiresAt && Date.parse(item.expiresAt) > now)
+    .sort((a, b) => Date.parse(b.expiresAt!) - Date.parse(a.expiresAt!))[0];
+  if (latest) return { premium: true, source: "play_subscription", expiresAt: latest.expiresAt };
   return { premium: false, source: null, expiresAt: null };
 }

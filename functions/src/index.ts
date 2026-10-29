@@ -46,7 +46,8 @@ const ackLifetime = (productId: string, token: string) => play(`purchases/produc
 type Kind = "subscription" | "lifetime";
 interface PurchaseLink { uid: string; kind: Kind; productId: string; token: string; updatedAt: FirebaseFirestore.FieldValue }
 
-/** A purchase token belongs to the first account that verified it; never to two. */
+/** A purchase token belongs to the first account that verified it; never to two. Called only
+ *  after Play confirmed this account owns it, so nobody can claim someone else's token. */
 async function linkToken(uid: string, kind: Kind, productId: string, token: string): Promise<void> {
   const ref = db().collection("playPurchases").doc(hashToken(token));
   await db().runTransaction(async transaction => {
@@ -56,20 +57,34 @@ async function linkToken(uid: string, kind: Kind, productId: string, token: stri
   });
 }
 
-/** Re-reads one purchase from Play and stores its verdict for the owner. */
-async function refreshPurchase(uid: string, kind: Kind, productId: string, token: string): Promise<void> {
-  const ref = db().collection("entitlements").doc(uid), tokenHash = hashToken(token);
+/** One purchase as Play reports it now, refused when Play says it belongs to another account. */
+async function readPurchase(uid: string, kind: Kind, productId: string, token: string) {
   if (kind === "subscription") {
     const verdict = evaluateSubscription(await getSubscription(token));
     if (verdict.ownerTag && verdict.ownerTag !== accountTag(uid)) throw new HttpsError("permission-denied", "PURCHASE_BELONGS_TO_ANOTHER_ACCOUNT");
-    if (verdict.needsAck && verdict.productId) await ackSubscription(verdict.productId, token);
-    await ref.set({ playSubscription: { productId: verdict.productId, expiresAt: verdict.expiresAt, active: verdict.active, state: verdict.state, tokenHash }, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-  } else {
-    const verdict = evaluateLifetime(await getLifetime(productId, token));
-    if (verdict.ownerTag && verdict.ownerTag !== accountTag(uid)) throw new HttpsError("permission-denied", "PURCHASE_BELONGS_TO_ANOTHER_ACCOUNT");
-    if (verdict.needsAck) await ackLifetime(productId, token);
-    await ref.set({ playLifetime: { productId, active: verdict.active, tokenHash }, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    return { kind, verdict } as const;
   }
+  const verdict = evaluateLifetime(await getLifetime(productId, token));
+  if (verdict.ownerTag && verdict.ownerTag !== accountTag(uid)) throw new HttpsError("permission-denied", "PURCHASE_BELONGS_TO_ANOTHER_ACCOUNT");
+  return { kind, verdict } as const;
+}
+
+/** Acknowledges if still needed and stores this purchase's verdict under its own token hash. */
+async function storePurchase(uid: string, productId: string, token: string, read: Awaited<ReturnType<typeof readPurchase>>): Promise<void> {
+  const ref = db().collection("entitlements").doc(uid), tokenHash = hashToken(token);
+  if (read.kind === "subscription") {
+    const verdict = read.verdict;
+    if (verdict.needsAck && verdict.productId) await ackSubscription(verdict.productId, token);
+    await ref.set({ playSubscriptions: { [tokenHash]: { productId: verdict.productId, expiresAt: verdict.expiresAt, active: verdict.active, state: verdict.state } }, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  } else {
+    if (read.verdict.needsAck) await ackLifetime(productId, token);
+    await ref.set({ playLifetimes: { [tokenHash]: { productId, active: read.verdict.active } }, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  }
+}
+
+/** Re-reads a purchase already linked to `uid` (notifications, renewals) and stores it. */
+async function refreshPurchase(uid: string, kind: Kind, productId: string, token: string): Promise<void> {
+  await storePurchase(uid, productId, token, await readPurchase(uid, kind, productId, token));
 }
 
 /** Hotmart buyers keep Premium on the Lumeo account with the same, verified e-mail. */
@@ -97,9 +112,12 @@ export const verifyPlayPurchase = onCall({ enforceAppCheck: false }, async reque
   if (kind !== "subscription" && kind !== "lifetime") throw new HttpsError("invalid-argument", "INVALID_KIND");
   const known = kind === "subscription" ? PRODUCTS.subscriptions : PRODUCTS.lifetime;
   if (typeof productId !== "string" || !known.includes(productId)) throw new HttpsError("invalid-argument", "UNKNOWN_PRODUCT");
-  await linkToken(user.uid, kind, productId, purchaseToken);
-  try { await refreshPurchase(user.uid, kind, productId, purchaseToken); }
-  catch (error) {
+  try {
+    // Play first: only the account Play confirms as the buyer may link the token.
+    const read = await readPurchase(user.uid, kind, productId, purchaseToken);
+    await linkToken(user.uid, kind, productId, purchaseToken);
+    await storePurchase(user.uid, productId, purchaseToken, read);
+  } catch (error) {
     if (error instanceof HttpsError) throw error;
     logger.error("PLAY_VERIFY_FAILED", { kind, productId, reason: error instanceof Error ? error.message : "unknown" });
     throw new HttpsError("unavailable", "PLAY_VERIFY_FAILED");
@@ -137,8 +155,8 @@ export const playBillingNotifications = onMessagePublished(RTDN_TOPIC, async eve
   if (!link.exists) { logger.info("RTDN_UNKNOWN_TOKEN"); return; } // the app verifies it when the user opens it
   const uid = link.get("uid") as string, kind = link.get("kind") as Kind, productId = link.get("productId") as string;
   if (message.voidedPurchaseNotification) {
-    // Refunded or charged back: the purchase stops giving Premium at once.
-    const field = kind === "subscription" ? "playSubscription.active" : "playLifetime.active";
+    // Refunded or charged back: this purchase (and only this one) stops giving Premium at once.
+    const field = `${kind === "subscription" ? "playSubscriptions" : "playLifetimes"}.${hashToken(token)}.active`;
     await db().collection("entitlements").doc(uid).update({ [field]: false, updatedAt: FieldValue.serverTimestamp() }).catch(() => undefined);
     logger.info("RTDN_VOIDED", { kind });
     return;
