@@ -1,3 +1,7 @@
+import { I18nManager, type TranslationKey } from "../i18n/I18nManager";
+
+const tr = (key: TranslationKey, parameters?: Readonly<Record<string, string | number>>): string => I18nManager.shared.t(key, parameters);
+
 /** Download states a details page shows, the same ones the card's round button goes through. */
 export type DriveItemDownloadState = "idle" | "downloading" | "indeterminate" | "saving" | "done" | "error";
 
@@ -29,13 +33,13 @@ export interface DriveItemDetailsInput {
 
 /** What the single main button says. Progress is real: a percentage only when it is known. */
 export function driveDetailsActionLabel(downloaded: boolean, update: DriveItemDownloadUpdate | null): string {
-  if (downloaded || update?.state === "done") return "Abrir";
+  if (downloaded || update?.state === "done") return tr("details.open");
   switch (update?.state) {
-    case "downloading": return update.percent == null ? "Baixando…" : `Baixando ${Math.round(Math.max(0, Math.min(100, update.percent)))}%`;
-    case "indeterminate": return "Baixando…";
-    case "saving": return "Salvando…";
-    case "error": return "Tentar novamente";
-    default: return "Baixar";
+    case "downloading": return update.percent == null ? tr("details.downloading") : tr("details.downloadingPercent", { percent: Math.round(Math.max(0, Math.min(100, update.percent))) });
+    case "indeterminate": return tr("details.downloading");
+    case "saving": return tr("details.saving");
+    case "error": return tr("details.retry");
+    default: return tr("details.download");
   }
 }
 
@@ -75,7 +79,7 @@ export class DriveItemDetails {
     const bar = element("div", "drive-details__bar");
     const back = element("button", "drive-details__back") as HTMLButtonElement;
     back.type = "button";
-    back.append(chevron(), element("span", "", "Voltar"));
+    back.append(chevron(), element("span", "", tr("details.back")));
     back.addEventListener("click", () => this.dismiss());
     bar.append(back);
 
@@ -102,7 +106,7 @@ export class DriveItemDetails {
     if (input.synopsis) {
       // A long synopsis scrolls inside its own box: the cover and the button stay in place.
       const synopsis = element("div", "drive-details__synopsis");
-      synopsis.tabIndex = 0; synopsis.setAttribute("aria-label", "Sinopse");
+      synopsis.tabIndex = 0; synopsis.setAttribute("aria-label", tr("details.synopsis"));
       synopsis.append(element("p", "", input.synopsis));
       page.append(synopsis);
       const mark = (): void => {
@@ -135,7 +139,7 @@ export class DriveItemDetails {
       const percent = update?.state === "saving" ? 100 : update?.state === "downloading" ? update.percent ?? 0 : 0;
       action.style.setProperty("--drive-details-progress", String(Math.max(0, Math.min(100, percent)) / 100));
       const failed = !downloaded && update?.state === "error";
-      note.hidden = !failed; note.textContent = failed ? update?.message ?? "Não foi possível baixar." : "";
+      note.hidden = !failed; note.textContent = failed ? update?.message ?? tr("details.failed") : "";
     };
     this.stop = input.watch(next => { update = next; paint(); });
     paint();
@@ -183,7 +187,7 @@ export class DriveItemDetails {
     placeholder.classList.add("drive-details__placeholder");
     root.append(placeholder);
     const image = element("img", "drive-details__image") as HTMLImageElement;
-    image.alt = `Capa de ${input.title}`; image.decoding = "async";
+    image.alt = tr("details.coverOf", { title: input.title }); image.decoding = "async";
     const show = (url: string, retry: boolean): void => {
       image.addEventListener("load", () => { placeholder.remove(); if (!image.parentNode) root.append(image); }, { once: true });
       image.addEventListener("error", () => { image.remove(); if (retry) resolve(); }, { once: true });

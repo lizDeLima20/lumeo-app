@@ -13,13 +13,14 @@ describe("capas da Explorar: rápidas durante a sincronização", () => {
     assert.match(source, /\{ drawFilters\(\); drawGrid\(true\); \}/, "o redesenho da sincronização mantém os cards");
     assert.match(source, /if \(!fromSync\) resetCovers\(\);/);
     assert.match(source, /if \(same\?\.key === key\) return same\.card;/, "o mesmo card volta, com a capa já carregada");
-    assert.match(source, /coverObserver\?\.disconnect\(\); kept = new Map\(\);/, "trocar de gênero, pasta ou busca começa do zero");
+    assert.match(source, /coverObserver\?\.disconnect\(\); comicsOnScreen\?\.disconnect\(\); kept = new Map\(\);/, "trocar de gênero, pasta ou busca começa do zero");
   });
 
   it("capa de catálogo só é pedida ao servidor de imagens quando o card chega perto da tela", () => {
     const source = view();
     assert.match(source, /const remote = Boolean\(initial && \/\^https\?:\/i\.test\(initial\) && coverObserver\);/);
-    assert.match(source, /if \(initial\) \{ coverObserver\?\.unobserve\(card\); showRealCover\(initial\); return; \}/);
+    assert.match(source, /if \(initial\) \{ settled\(\); showRealCover\(initial\); return; \}/);
+    assert.match(source, /const settled = \(\): void => \{ coverObserver\?\.unobserve\(card\); comicsOnScreen\?\.unobserve\(card\); window\.clearTimeout\(retryTimer\); \};/);
   });
 
   it("capa já salva no aparelho não espera na fila das capas que vêm da rede", async () => {

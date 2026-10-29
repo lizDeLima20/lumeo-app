@@ -3,6 +3,7 @@ import type { GoogleDriveLibraryEntry } from "../external/GoogleDriveLibraryRepo
 import { cbzCoverByRange } from "./CbzRangeCover";
 import { cbrCoverArchiveByRange } from "./RarRangeCover";
 import { Capacitor, CapacitorHttp } from "@capacitor/core";
+import { ComicRangeError, bufferedComicReads, type ComicRangeRead } from "./DriveComicRange";
 
 /** Where a cover came from; logged so a missing cover can be explained. */
 export type DriveCoverSource = "catalog" | "catalog-file" | "cache" | "drive-thumbnail" | "cbz-first-page" | "cbr-first-page" | "local-file" | "none";
@@ -21,15 +22,31 @@ export interface DriveCoverDependencies {
   fetcher?: typeof fetch;
   /** Makes sure Drive calls carry a token (the same silent step a sync or download takes). */
   authorize?: () => Promise<void>;
+  /** How a comic archive's bytes are read for its cover (on Android, natively: see
+   *  DriveComicRange). Books and catalog cover files keep `drive.range`. */
+  comicRange?: ComicRangeRead;
 }
 
+/** Why a comic has no cover yet: worth trying again soon, or not without the reader asking. */
+export type ComicCoverFailure = "transient" | "permanent";
+
 const MAX_PARALLEL = 3;
+/** Extra places for comic covers on screen now: each Drive read waits seconds on the server, not on
+ *  the connection. Books never ask for them, so their queue is as before. */
+const URGENT_EXTRA = 2;
 /** A catalog's cover file is read whole only up to this size. */
 const MAX_COVER_FILE_BYTES = 2 * 1024 * 1024;
 /** Covers kept in memory so a redrawn card shows its cover at once (about 50 KB each). */
 const RECENT_COVERS = 120;
 /** A file with no cover is not asked again for a while (every redraw would repeat its requests). */
 const MISSING_RETRY_MS = 5 * 60_000;
+/** A comic whose cover failed for a temporary reason (network, Drive's rate limit) is asked again
+ *  this soon, when its card is back on screen. */
+const COMIC_TRANSIENT_RETRY_MS = 20_000;
+/** One comic's cover may not hold a place in the queue longer than this, nor send more requests:
+ *  a RAR stored out of page order is walked header by header and could take minutes. */
+const COMIC_COVER_BUDGET_MS = 30_000;
+const COMIC_COVER_MAX_REQUESTS = 80;
 
 /**
  * Covers for Drive entries, in this order:
@@ -44,11 +61,15 @@ const MISSING_RETRY_MS = 5 * 60_000;
  */
 export class PersonalDriveCoverResolver {
   private readonly pending = new Map<string, { job: Promise<string | null>; signal?: AbortSignal }>();
-  private readonly waiting: Array<() => void> = [];
+  /** Covers waiting for a place. `urgent`: a comic card on screen now, served before the ones
+   *  only near it; everything else keeps the order it was asked in. */
+  private readonly waiting: Array<{ start: () => void; key: string; urgent: boolean }> = [];
   private running = 0;
   private access: Promise<boolean> | null = null;
   private readonly recent = new Map<string, string>();
   private readonly missing = new Map<string, number>();
+  /** Comics whose cover could not be made, and whether it may work on a later try. */
+  private readonly comicFailures = new Map<string, ComicCoverFailure>();
   public constructor(private readonly deps: DriveCoverDependencies) {}
 
   public static key(entry: Pick<GoogleDriveLibraryEntry, "fileId" | "modifiedTime">): string { return `drive-cover:${entry.fileId}:${entry.modifiedTime ?? ""}`; }
@@ -64,24 +85,35 @@ export class PersonalDriveCoverResolver {
 
   /** `catalogFailed`: the catalog's cover URL did not load on this device, so the cover is made
    *  from the cover file itself (or the other sources below) instead of that URL. */
-  public resolve(entry: GoogleDriveLibraryEntry, signal?: AbortSignal, catalogFailed = false): Promise<string | null> {
+  /** `urgent`: the card is on screen now (comics); it goes before covers only near the screen. */
+  public resolve(entry: GoogleDriveLibraryEntry, signal?: AbortSignal, catalogFailed = false, urgent = false): Promise<string | null> {
     const immediate = catalogFailed ? this.recent.get(PersonalDriveCoverResolver.key(entry)) ?? null : this.peek(entry);
     if (immediate) return Promise.resolve(immediate);
     const key = PersonalDriveCoverResolver.key(entry);
     // A job queued for a card that left the screen is skipped when its turn comes, so a newer
     // request for the same cover does not join it.
-    const existing = this.pending.get(key); if (existing && !existing.signal?.aborted) return existing.job;
-    if (Date.now() - (this.missing.get(key) ?? -Infinity) < MISSING_RETRY_MS) return Promise.resolve(null);
+    const existing = this.pending.get(key); if (existing && !existing.signal?.aborted) { if (urgent) this.prioritize(key); return existing.job; }
+    const failure = this.comicFailures.get(key), wait = failure === "transient" ? COMIC_TRANSIENT_RETRY_MS : MISSING_RETRY_MS;
+    if (Date.now() - (this.missing.get(key) ?? -Infinity) < wait) return Promise.resolve(null);
     let skipped = false;
     // A cover already made on this device is read straight away: it never waits in the queue
     // behind covers that still have to come from the network.
-    const job = this.deps.cache.get(key).catch(() => null).then(cached => cached ?? this.limited(() => { skipped = Boolean(signal?.aborted); return skipped ? Promise.resolve(null) : this.produce(entry, key); })).then(url => {
+    const job = this.deps.cache.get(key).catch(() => null).then(cached => cached ?? this.limited(key, urgent, () => { skipped = Boolean(signal?.aborted); return skipped ? Promise.resolve(null) : this.produce(entry, key); })).then(url => {
       if (!url && !skipped) this.missing.set(key, Date.now());
-      if (url) { this.recent.delete(key); this.recent.set(key, url); if (this.recent.size > RECENT_COVERS) this.recent.delete(this.recent.keys().next().value!); }
+      if (url) { this.comicFailures.delete(key); this.recent.delete(key); this.recent.set(key, url); if (this.recent.size > RECENT_COVERS) this.recent.delete(this.recent.keys().next().value!); }
       return url;
     }).finally(() => { if (this.pending.get(key)?.job === job) this.pending.delete(key); });
     this.pending.set(key, { job, signal }); return job;
   }
+
+  /** Why this comic has no cover, after a try that failed; null when it has one or was not tried. */
+  public comicFailure(entry: GoogleDriveLibraryEntry): ComicCoverFailure | null { return this.comicFailures.get(PersonalDriveCoverResolver.key(entry)) ?? null; }
+
+  /** The reader asked to try this comic's cover again: the next resolve goes to Drive at once. */
+  public retryComic(entry: GoogleDriveLibraryEntry): void { const key = PersonalDriveCoverResolver.key(entry); this.missing.delete(key); this.comicFailures.delete(key); }
+
+  /** A cover already waiting whose card came on screen moves ahead of the ones only near it. */
+  private prioritize(key: string): void { this.waiting.forEach(item => { if (item.key === key) item.urgent = true; }); }
 
   /** Runs to the end once started, even if its card left the screen: the result is cached. */
   private async produce(entry: GoogleDriveLibraryEntry, key: string): Promise<string | null> {
@@ -127,20 +159,34 @@ export class PersonalDriveCoverResolver {
       if (viaFresh) return viaFresh;
     }
     if (comicArchive && entry.size && Number(entry.size) > 0) {
-      const size = Number(entry.size);
-      const read = async (start: number, end: number) => {
-        const { bytes } = await this.deps.drive.range({ id: entry.fileId, resourceKey: entry.resourceKey }, start, end, controller);
-        requests++; bytesRead += bytes.length; return bytes;
+      const size = Number(entry.size), comicRead = this.deps.comicRange ?? (async (file, start, end, signal) => (await this.deps.drive.range(file, start, end, signal)).bytes);
+      const budget = new AbortController(), timer = setTimeout(() => budget.abort(), COMIC_COVER_BUDGET_MS);
+      let failure: ComicCoverFailure | null = null;
+      const request = async (start: number, end: number) => {
+        if (budget.signal.aborted || requests >= COMIC_COVER_MAX_REQUESTS) throw new ComicRangeError("COVER_BUDGET_EXCEEDED", false);
+        try { const bytes = await comicRead({ id: entry.fileId, resourceKey: entry.resourceKey }, start, end, budget.signal); requests++; bytesRead += bytes.length; return bytes; }
+        catch (error) {
+          // Remembered so the card can say whether a later try may work; logged, never swallowed.
+          failure = error instanceof ComicRangeError && !error.transient ? "permanent" : "transient";
+          console.warn(JSON.stringify({ event: "DRIVE_COVER_RANGE_FAILED", fileId: entry.fileId, start, end, reason: error instanceof Error ? error.message : "unknown", transient: failure === "transient", requests }));
+          throw error;
+        }
       };
-      const magic = await read(0, 7).catch(() => null);
-      if (magic && magic[0] === 0x50 && magic[1] === 0x4b) {
-        const fromZip = await attempt("cbz-first-page", () => cbzCoverByRange(read, size));
-        if (fromZip) return fromZip;
-      } else if (magic && magic[0] === 0x52 && magic[1] === 0x61 && magic[2] === 0x72 && magic[3] === 0x21) {
-        // A one-page RAR cut from the archive, decoded by the reader's own libarchive.
-        const fromRar = await attempt("cbr-first-page", async () => { const mini = await cbrCoverArchiveByRange(read, size); return mini ? this.deps.firstPage(mini, { ...entry, name: "cover.cbr" }) : null; });
-        if (fromRar) return fromRar;
-      }
+      // Fewer, larger requests: Drive blocks bursts of anonymous reads (see DriveComicRange).
+      const read = bufferedComicReads(request, size);
+      try {
+        const magic = await read(0, 7).catch(() => null);
+        if (magic && magic[0] === 0x50 && magic[1] === 0x4b) {
+          const fromZip = await attempt("cbz-first-page", () => cbzCoverByRange(read, size));
+          if (fromZip) { this.comicFailures.delete(key); return fromZip; }
+        } else if (magic && magic[0] === 0x52 && magic[1] === 0x61 && magic[2] === 0x72 && magic[3] === 0x21) {
+          // A one-page RAR cut from the archive, decoded by the reader's own libarchive.
+          const fromRar = await attempt("cbr-first-page", async () => { const mini = await cbrCoverArchiveByRange(read, size); return mini ? this.deps.firstPage(mini, { ...entry, name: "cover.cbr" }) : null; });
+          if (fromRar) { this.comicFailures.delete(key); return fromRar; }
+        } else if (magic) failure = "permanent";
+      } finally { clearTimeout(timer); }
+      // No cover from the archive itself: a file already downloaded can still give it below.
+      this.comicFailures.set(key, failure ?? "permanent");
     }
     const local = await this.deps.localFile(entry).catch(() => null);
     if (local) { const fromLocal = await attempt("local-file", () => this.deps.firstPage(local, entry)); if (fromLocal) return fromLocal; }
@@ -166,11 +212,22 @@ export class PersonalDriveCoverResolver {
     return response.blob();
   }
 
-  private async limited<T>(task: () => Promise<T>): Promise<T> {
-    if (this.running >= MAX_PARALLEL) await new Promise<void>(resolve => this.waiting.push(resolve));
-    this.running++;
+  private async limited<T>(key: string, urgent: boolean, task: () => Promise<T>): Promise<T> {
+    // A cover that waited gets its place counted by the one that let it in (startWaiting).
+    if (this.running >= MAX_PARALLEL + (urgent ? URGENT_EXTRA : 0)) await new Promise<void>(start => this.waiting.push({ start, key, urgent }));
+    else this.running++;
     try { return await task(); }
-    finally { this.running--; this.waiting.shift()?.(); }
+    finally { this.running--; this.startWaiting(); }
+  }
+
+  /** Fills every free place: the first urgent one, else the oldest - without urgent covers the
+   *  order is unchanged. One that is not urgent starts only within the usual places. */
+  private startWaiting(): void {
+    for (;;) {
+      const index = this.waiting.findIndex(item => item.urgent), at = index >= 0 ? index : 0, candidate = this.waiting[at];
+      if (!candidate || this.running >= MAX_PARALLEL + (candidate.urgent ? URGENT_EXTRA : 0)) return;
+      this.waiting.splice(at, 1); this.running++; candidate.start();
+    }
   }
 }
 

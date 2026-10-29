@@ -27,9 +27,11 @@ describe("vitrine Explorar: três capas por linha", () => {
 });
 
 describe("ícone de download com progresso real", () => {
-  it("troca o botão roxo preenchido por um ícone contornado com área de toque de 44px", () => {
+  it("troca o botão roxo preenchido por um ícone contornado cuja área de toque é o próprio ícone", () => {
     const rules = css();
-    assert.match(rules, /\.catalog\.personal-drive-library \.catalog-card__quick-action\{[^}]*width:2\.75rem;height:2\.75rem;[^}]*background:transparent/);
+    // Was 44px. With covers ~90px wide, 44px took half of the cover and a touch meant for the
+    // synopsis downloaded the book; only the icon (34px) may download.
+    assert.match(rules, /\.catalog\.personal-drive-library \.catalog-card__quick-action\{[^}]*width:2\.3rem;height:2\.3rem;[^}]*background:transparent/);
     assert.equal(view().includes("button--primary catalog-card__quick-action"), false);
   });
   it("o anel e a seta seguem só a fração de bytes recebida; sem tamanho, só um indicador de atividade", () => {

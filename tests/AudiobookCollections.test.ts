@@ -181,8 +181,11 @@ describe("lixeira: excluir definitivamente", () => {
   });
 
   it("a lixeira oferece Restaurar e Excluir definitivamente, com confirmação que diz o que fica", () => {
-    assert.match(purgeView, /purge\.setAttribute\("aria-label", `Excluir definitivamente \$\{gone\.name\}`\)/);
-    assert.match(purgeView, /window\.confirm\(`Excluir definitivamente[^`]*A pasta no Google Drive e os arquivos já baixados não serão apagados/);
+    // The copy is in the translation catalogue (pt-BR, en-US, es); the view uses its keys.
+    const copy = readFileSync("src/i18n/locales/screens.ts", "utf8");
+    assert.match(purgeView, /purge\.setAttribute\("aria-label", tr\("drive\.purgeNamed", \{ name: gone\.name \}\)\)/);
+    assert.match(purgeView, /window\.confirm\(tr\("drive\.purgeConfirm", \{ name: gone\.name \}\)\)/);
+    assert.match(copy, /"drive\.purgeConfirm": "Excluir definitivamente[\s\S]*?A pasta no Google Drive e os arquivos já baixados não serão apagados/);
     assert.match(purgeView, /row\.append\(folder, name, restore, purge\)/);
   });
 });

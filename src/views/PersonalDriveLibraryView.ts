@@ -3,6 +3,8 @@ import { GoogleDriveAccessError, GoogleDriveLibraryService } from "../external/G
 import { GoogleDriveLibraryRepository, type GoogleDriveFolderNode, type GoogleDriveLibraryEntry, type GoogleDriveLibrarySource } from "../external/GoogleDriveLibraryRepository";
 import { DriveComicShelf } from "./DriveComicShelf";
 import { PersonalDriveCoverResolver, driveCoverThumbnail, driveLocalFirstPage, type DriveCoverCache } from "../services/PersonalDriveCoverResolver";
+import { comicRangeReader } from "../services/DriveComicRange";
+import { driveShelfFor } from "../services/DriveShelves";
 import { driveChildFolders, driveFilesIn, driveFirstUnlisted, driveRootOf, driveSections, driveTrail } from "../services/PersonalDriveFolderTree";
 import type { Book } from "../models/Book";
 import { createLumeoCoverPlaceholder } from "../components/Book3DFaces";
@@ -14,6 +16,7 @@ import { DownloadProgressIcon } from "./DownloadProgressIcon";
 import { DriveItemDetails, type DriveItemDetailsInput, type DriveItemDownloadUpdate } from "./DriveItemDetails";
 import { driveDownloadFailure } from "../services/DriveDownloadMessage";
 import { I18nManager, type TranslationKey } from "../i18n/I18nManager";
+import { LIBRARY_CHOICE_ART, libraryChoiceStyle } from "./LibraryChoiceStyle";
 
 const tr = (key: TranslationKey, parameters?: Readonly<Record<string, string | number>>): string => I18nManager.shared.t(key, parameters);
 import { bindCoverBackdrop } from "../components/CoverBackdrop";
@@ -35,7 +38,9 @@ export class PersonalDriveLibraryView extends BaseView {
     this.coverResolver = new PersonalDriveCoverResolver({ drive, cache: covers?.cache ?? { get: async key => memory.get(key) ?? null, save: async (key, value) => { memory.set(key, value); } },
       localFile: async entry => { const book = this.state.books.find(value => value.catalogBookId === `drive:${entry.fileId}`); return book && covers ? covers.localFile(book.id) : null; },
       firstPage: driveLocalFirstPage, thumbnail: blob => driveCoverThumbnail(blob),
-      authorize: async () => { await drive.prepare(); if (!drive.authorized) await drive.connect(); } });
+      authorize: async () => { await drive.prepare(); if (!drive.authorized) await drive.connect(); },
+      // Comic archives are read natively: the WebView cannot read Drive file contents (CORS).
+      comicRange: comicRangeReader(drive) });
   }
   public override unmount(): void { this.controller?.abort(); this.controller = null; this.details.close(); super.unmount(); }
 
@@ -58,7 +63,35 @@ export class PersonalDriveLibraryView extends BaseView {
       const footer = this.createElement("span", "personal-drive-library__choice-footer"); footer.append(this.createElement("span", "personal-drive-library__choice-icon", comic ? "▣" : "▤"), this.createElement("strong", "", comic ? tr("drive.comics") : tr("drive.books")), this.createElement("span", "personal-drive-library__choice-arrow", "→"));
       button.append(shelf, footer); return button;
     };
-    const bookChoice = choice("book"), comicChoice = choice("comic"); choices.append(bookChoice, comicChoice); welcome.append(choices);
+    // English: the two neon artworks, each one a button. Spanish: native buttons, no artwork.
+    // Any other locale (pt-BR included) keeps the choice above exactly as it was.
+    const artChoice = (type: "book" | "comic"): HTMLButtonElement => {
+      const comic = type === "comic", art = LIBRARY_CHOICE_ART[type], button = this.createElement("button", `personal-drive-library__choice-art personal-drive-library__choice-art--${type}`);
+      button.type = "button"; button.setAttribute("aria-label", comic ? tr("drive.exploreComics") : tr("drive.exploreBooks"));
+      const image = this.createElement("img", "personal-drive-library__choice-art-image");
+      image.src = art.src; image.alt = ""; image.width = art.width; image.height = art.height; image.decoding = "async"; image.draggable = false;
+      button.append(image); return button;
+    };
+    const nativeSvg = (paths: readonly string[], circle = false): SVGSVGElement => {
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("fill", "none"); svg.setAttribute("aria-hidden", "true");
+      if (circle) { const ring = document.createElementNS("http://www.w3.org/2000/svg", "circle"); ring.setAttribute("cx", "12"); ring.setAttribute("cy", "12"); ring.setAttribute("r", "9.25"); ring.setAttribute("stroke", "currentColor"); ring.setAttribute("stroke-width", "1.8"); svg.append(ring); }
+      paths.forEach(value => { const path = document.createElementNS("http://www.w3.org/2000/svg", "path"); path.setAttribute("d", value); path.setAttribute("stroke", "currentColor"); path.setAttribute("stroke-width", "1.8"); path.setAttribute("stroke-linecap", "round"); path.setAttribute("stroke-linejoin", "round"); svg.append(path); });
+      return svg;
+    };
+    const nativeChoice = (type: "book" | "comic"): HTMLButtonElement => {
+      const comic = type === "comic", button = this.createElement("button", `personal-drive-library__choice-native personal-drive-library__choice-native--${type}`);
+      button.type = "button"; button.setAttribute("aria-label", comic ? tr("drive.exploreComics") : tr("drive.exploreBooks"));
+      // Open book / speech bubble before the label; a forward arrow inside a circle after it.
+      const icon = this.createElement("span", "personal-drive-library__choice-native-icon");
+      icon.append(nativeSvg(comic ? ["M5.25 4.75h13.5A1.75 1.75 0 0 1 20.5 6.5v8a1.75 1.75 0 0 1-1.75 1.75H11l-4.75 3.5v-3.5h-1A1.75 1.75 0 0 1 3.5 14.5v-8a1.75 1.75 0 0 1 1.75-1.75z"]
+        : ["M12 6.75C10.4 5.3 8.2 4.75 3.75 4.75v12.5c4.45 0 6.65.55 8.25 2", "M12 6.75c1.6-1.45 3.8-2 8.25-2v12.5c-4.45 0-6.65.55-8.25 2", "M12 6.75v12.5"]));
+      const arrow = this.createElement("span", "personal-drive-library__choice-native-arrow"); arrow.append(nativeSvg(["M10.5 8.25 14.25 12l-3.75 3.75"], true));
+      button.append(icon, this.createElement("strong", "personal-drive-library__choice-native-label", comic ? tr("drive.comics") : tr("drive.books")), arrow); return button;
+    };
+    const choiceStyle = libraryChoiceStyle(I18nManager.shared.locale), makeChoice = choiceStyle === "art" ? artChoice : choiceStyle === "native" ? nativeChoice : choice;
+    if (choiceStyle !== "default") choices.classList.add(`personal-drive-library__choices--${choiceStyle}`);
+    const bookChoice = makeChoice("book"), comicChoice = makeChoice("comic"); choices.append(bookChoice, comicChoice); welcome.append(choices);
     const status = this.createElement("p", "catalog__status personal-drive-library__status"); status.setAttribute("role", "status");
     const retry = this.createElement("button", "button button--secondary is-hidden", tr("drive.retry")); retry.type = "button";
     const search = this.createElement("input", "input") as HTMLInputElement; search.type = "search"; search.placeholder = tr("drive.searchBooks"); search.setAttribute("aria-label", tr("drive.searchBooks"));
@@ -67,7 +100,7 @@ export class PersonalDriveLibraryView extends BaseView {
     const browser = this.createElement("div", "personal-drive-library__browser"); browser.append(controls, status, retry, grid, more); section.append(heading, welcome, browser);
     let mode: "choice" | "book" | "comic" = "choice", entries: GoogleDriveLibraryEntry[] = [], selectedGenre = "", lastSource: GoogleDriveLibrarySource | null = null, visibleLimit = 60;
     // Drive tree: each source is one category; its folders are navigated below it.
-    let sourcesList: GoogleDriveLibrarySource[] = [], openFolder: { sourceId: string; folderId: string } | null = null, coverObserver: IntersectionObserver | null = null, coversOnScreen = new AbortController(), comicShelf: DriveComicShelf | null = null;
+    let sourcesList: GoogleDriveLibrarySource[] = [], openFolder: { sourceId: string; folderId: string } | null = null, coverObserver: IntersectionObserver | null = null, comicsOnScreen: IntersectionObserver | null = null, coversOnScreen = new AbortController(), comicShelf: DriveComicShelf | null = null;
     const folderNodes = new Map<string, GoogleDriveFolderNode[]>();
     const applyMode = (next: "choice" | "book" | "comic"): void => { mode = next; selectedGenre = ""; visibleLimit = 60; welcome.hidden = mode !== "choice"; browser.hidden = mode === "choice"; if (mode !== "choice") { search.placeholder = mode === "comic" ? tr("drive.searchComics") : tr("drive.searchBooks"); drawFilters(); drawGrid(); } };
     // The copy of this Drive file on the device. A copy whose version was not kept (saving the
@@ -135,19 +168,30 @@ export class PersonalDriveLibraryView extends BaseView {
         // The cached/Drive/first-page artwork is resolved only for visible cards. A comic card
         // that leaves the screen before its turn gives its place in the queue back (a fast
         // swipe past dozens of issues asks for none of them) and asks again when it returns.
-        let pending: AbortController | null = null;
-        const hydrate = (near = true): void => {
-          if (!near) { if (pending && entry.contentType === "comic") { pending.abort(); pending = null; } return; }
-          if (initial) { coverObserver?.unobserve(card); showRealCover(initial); return; }
-          if (pending) return;
+        let pending: AbortController | null = null, autoRetries = 0, retryTimer = 0;
+        const comic = entry.contentType === "comic";
+        const settled = (): void => { coverObserver?.unobserve(card); comicsOnScreen?.unobserve(card); window.clearTimeout(retryTimer); };
+        // `onScreen` (comics only): the card is in the viewport now, so its cover goes first.
+        const hydrate = (near = true, onScreen = false): void => {
+          if (!near) { if (pending && comic) { pending.abort(); pending = null; } return; }
+          if (initial) { settled(); showRealCover(initial); return; }
+          if (pending) { if (comic && onScreen) void this.coverResolver.resolve(entry, pending.signal, false, true); return; }
           const request = pending = new AbortController(), screen = coversOnScreen.signal;
           screen.addEventListener("abort", () => request.abort(), { once: true });
-          void this.coverResolver.resolve(entry, request.signal).then(url => {
+          void this.coverResolver.resolve(entry, request.signal, false, comic && onScreen).then(url => {
             if (request.signal.aborted) return;
-            pending = null; coverObserver?.unobserve(card); if (url) showRealCover(url);
+            pending = null;
+            if (!comic) { coverObserver?.unobserve(card); if (url) showRealCover(url); return; }
+            if (url) { settled(); comicCoverFailed(coverFrame, null); showRealCover(url); return; }
+            // A comic with no cover says so, with a retry; a temporary failure also tries again by
+            // itself a few times while the card stays on screen (never in a loop).
+            const failure = this.coverResolver.comicFailure(entry);
+            if (!failure) return;
+            comicCoverFailed(coverFrame, () => { this.coverResolver.retryComic(entry); autoRetries = 0; comicCoverFailed(coverFrame, null); hydrate(true, true); });
+            if (failure === "transient" && autoRetries < 3) { autoRetries++; window.clearTimeout(retryTimer); retryTimer = window.setTimeout(() => { if (card.isConnected) hydrate(true, true); }, 21_000 * autoRetries); }
           }).catch(() => undefined);
         };
-        if (coverObserver) { (card as HTMLElement & { __hydrate?: (near?: boolean) => void }).__hydrate = hydrate; coverObserver.observe(card); } else hydrate();
+        if (coverObserver) { (card as HTMLElement & { __hydrate?: (near?: boolean, onScreen?: boolean) => void }).__hydrate = hydrate; coverObserver.observe(card); if (comic) comicsOnScreen?.observe(card); } else hydrate();
       }
       const info = this.createElement("div", "catalog-card__info"); info.append(this.createElement("strong", "catalog-card__title", title)); if (entry.author) info.append(this.createElement("span", "catalog-card__author", entry.author));
       const action = this.createElement("button", "catalog-card__quick-action") as HTMLButtonElement; action.type = "button"; action.title = book ? tr("drive.openBook") : tr("drive.downloadBook"); action.setAttribute("aria-label", action.title);
@@ -164,12 +208,18 @@ export class PersonalDriveLibraryView extends BaseView {
       cover.addEventListener("click", details); action.addEventListener("click", event => { event.stopPropagation(); const current = local(entry); void (current ? this.open(current.id) : download(entry, action, icon)); }); coverFrame.append(cover, action); card.append(coverFrame, info); return card;
     };
     const resetCovers = (): void => {
-      coverObserver?.disconnect(); kept = new Map();
+      coverObserver?.disconnect(); comicsOnScreen?.disconnect(); kept = new Map();
       // Covers still queued for the cards being replaced are not needed any more.
       coversOnScreen.abort(); coversOnScreen = new AbortController();
       coverObserver = typeof IntersectionObserver === "function" ? new IntersectionObserver(items => items.forEach(item => {
         (item.target as HTMLElement & { __hydrate?: (near?: boolean) => void }).__hydrate?.(item.isIntersecting);
-      }), { rootMargin: "300px" }) : null;
+      // Comics start further ahead while scrolling down (their covers take seconds on Drive); the
+      // ones on screen still go first (comicsOnScreen). Books keep their margin.
+      }), { rootMargin: mode === "comic" ? "700px 300px" : "300px" }) : null;
+      // Comic cards actually in the viewport: their covers go ahead of the ones only near it.
+      comicsOnScreen = typeof IntersectionObserver === "function" ? new IntersectionObserver(items => items.forEach(item => {
+        if (item.isIntersecting) (item.target as HTMLElement & { __hydrate?: (near?: boolean, onScreen?: boolean) => void }).__hydrate?.(true, true);
+      })) : null;
     };
     // A comic source is read as one page: its folders as titled sections, each with its own
     // carousel. Kept across redraws so a sync page only completes it.
@@ -278,7 +328,7 @@ export class PersonalDriveLibraryView extends BaseView {
       // One download per file, whether it was asked for on the card or on its details page.
       if (button.disabled || downloads.has(entry.fileId)) return;
       const controller = new AbortController(); button.disabled = true; button.setAttribute("aria-busy", "true"); icon.set("downloading", 0); report(entry.fileId, { state: "downloading", percent: 0 }); status.textContent = tr("drive.downloading", { title: bookLabel(entry) });
-      try { const contentType = entry.contentType === "comic" ? "comic" : "book"; const book = await this.importer.importListedFile({ id: entry.fileId, name: entry.name, mimeType: entry.mimeType, size: entry.size, modifiedTime: entry.modifiedTime, resourceKey: entry.resourceKey }, entry.genre, controller.signal, contentType, (done, _total, _name, percent) => { if (done > 0) return; icon.progress(percent ?? null); report(entry.fileId, percent == null ? { state: "indeterminate", percent: null } : { state: "downloading", percent }); if (percent === 100) { icon.set("saving", 100); report(entry.fileId, { state: "saving", percent: 100 }); } });
+      try { const contentType = entry.contentType === "comic" ? "comic" : "book", source = sourcesList.find(value => value.id === entry.sourceId), shelf = source ? driveShelfFor(entry, source) : null; const book = await this.importer.importListedFile({ id: entry.fileId, name: entry.name, mimeType: entry.mimeType, size: entry.size, modifiedTime: entry.modifiedTime, resourceKey: entry.resourceKey }, entry.genre, controller.signal, contentType, (done, _total, _name, percent) => { if (done > 0) return; icon.progress(percent ?? null); report(entry.fileId, percent == null ? { state: "indeterminate", percent: null } : { state: "downloading", percent }); if (percent === 100) { icon.set("saving", 100); report(entry.fileId, { state: "saving", percent: 100 }); } }, shelf);
         icon.set("done", 100); finished.set(entry.fileId, book.id); await this.refreshGenres(); this.saved(book); report(entry.fileId, { state: "done", percent: 100 }); status.textContent = tr("drive.availableOffline", { title: bookLabel(entry) });
         // With its details page open, the page's button turns into Abrir instead.
         if (watchers.get(entry.fileId)?.size) return;
@@ -429,3 +479,14 @@ function message(error: unknown): string {
 }
 function safeErrorDetail(error: unknown): string | null { return error instanceof Error ? error.message.replace(/Bearer\s+[^\s]+|ya29\.[\w.-]+/g, "[redacted]").slice(0, 160) : null; }
 function cleanText(value: unknown): string | undefined { return typeof value === "string" && value.trim() && value !== "undefined" && value !== "null" && value !== "[object Object]" ? value.trim() : undefined; }
+
+/** A comic whose cover could not be made: the card says so and offers a retry (`retry` null clears it). */
+function comicCoverFailed(frame: HTMLElement, retry: (() => void) | null): void {
+  frame.querySelector(".catalog-card__cover-retry")?.remove();
+  if (!retry) { delete frame.dataset.coverState; return; }
+  frame.dataset.coverState = "failed";
+  const button = document.createElement("button"); button.type = "button"; button.className = "catalog-card__cover-retry";
+  button.textContent = `↻ ${tr("drive.coverRetry")}`; button.setAttribute("aria-label", tr("drive.coverRetryLabel"));
+  button.addEventListener("click", event => { event.stopPropagation(); retry(); });
+  frame.append(button);
+}

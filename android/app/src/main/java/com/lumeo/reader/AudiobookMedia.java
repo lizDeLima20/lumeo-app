@@ -1,6 +1,7 @@
 package com.lumeo.reader;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.net.Uri;
 
 import androidx.annotation.OptIn;
@@ -83,6 +84,26 @@ final class AudiobookMedia {
 
     static boolean fullyCached(Context context, String key) {
         return cachedPercent(context, key) >= 100;
+    }
+
+    /**
+     * Where each chapter was left, written by the player itself: the app's own record stops when
+     * its screen is closed, while the player may go on in the background and be stopped from the
+     * notification. Small and private: chapter id -> "position,duration,time".
+     */
+    static void savePosition(Context context, String id, long positionMs, long durationMs) {
+        if (id == null || id.isEmpty()) return;
+        positions(context).edit().putString(id, Math.max(0, positionMs) + "," + Math.max(0, durationMs) + "," + System.currentTimeMillis()).apply();
+    }
+
+    static Map<String, String> savedPositions(Context context) {
+        Map<String, String> result = new HashMap<>();
+        for (Map.Entry<String, ?> entry : positions(context).getAll().entrySet()) if (entry.getValue() instanceof String) result.put(entry.getKey(), (String) entry.getValue());
+        return result;
+    }
+
+    private static SharedPreferences positions(Context context) {
+        return context.getApplicationContext().getSharedPreferences("lumeo_audiobook_positions", Context.MODE_PRIVATE);
     }
 
     static DataSpec specFor(String uri, String key) {

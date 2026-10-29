@@ -49,12 +49,17 @@ export interface ComicShelfRow { key: string; title: string; books: Book[]; }
  *  the tree does - arc by arc, chapter by chapter, naturally. When a comic was added never
  *  matters: Fênix 01, Deadpool 01, Fênix 03, Fênix 02 is still one Fênix row, 01-02-03. */
 export class ComicShelfGrouping {
-  public rows(books: readonly Book[]): ComicShelfRow[] {
+  /** `shelfFolder`: the Drive folder a shelf stands for (Genre.driveFolderId). Its rows are then
+   *  the folders right below it; comics right in it make the row called `shelfTitle`. Without it,
+   *  rows are the collections (the first folder under the root), as always. */
+  public rows(books: readonly Book[], shelfFolder?: string, shelfTitle = ""): ComicShelfRow[] {
     const rows = new Map<string, ComicShelfRow>();
     for (const book of books) {
       const trail = ComicCollectionTrail.parse(book.collectionPath);
-      const title = trail?.collection ?? book.series?.trim() ?? "";
-      const key = trail?.collectionId ?? (title ? `name:${title.toLocaleLowerCase()}` : "other");
+      const at = shelfFolder && trail ? trail.ids.indexOf(shelfFolder) : -1;
+      const below = at >= 0 ? trail!.steps[at + 1] : undefined;
+      const title = at >= 0 ? below?.name || shelfTitle : trail?.collection ?? book.series?.trim() ?? "";
+      const key = at >= 0 ? below?.id ?? `shelf:${shelfFolder}` : trail?.collectionId ?? (title ? `name:${title.toLocaleLowerCase()}` : "other");
       const row = rows.get(key) ?? { key, title: title || "Outras HQs", books: [] };
       row.books.push(book); rows.set(key, row);
     }

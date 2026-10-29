@@ -59,26 +59,25 @@ describe("capas fora do leitor: sempre inteiras, sem corte nem zoom", () => {
 });
 
 describe("proporção da capa na estante 3D", () => {
-  it("capa 2:3 fica em 0,667, dentro da faixa", () => {
-    assert.ok(Math.abs(shelfCoverRatio(1000, 1500) - 2 / 3) < 1e-9);
+  it("todos os livros da estante têm o mesmo formato 2:3, qualquer que seja a capa", () => {
+    assert.equal(SHELF_RATIO_MIN, SHELF_RATIO_DEFAULT);
+    assert.equal(SHELF_RATIO_MAX, SHELF_RATIO_DEFAULT);
+    for (const [width, height] of [[1000, 1500], [500, 500], [500, 1000], [620, 1000], [700, 1000], [750, 1000], [1700, 2200]] as const) {
+      assert.ok(Math.abs(shelfCoverRatio(width, height) - 2 / 3) < 1e-9, `${width}x${height}`);
+    }
+  });
+  it("capa 2:3 preenche a face, sem fundo", () => {
     assert.equal(coverNeedsBand(1000, 1500), false);
+    assert.equal(coverNeedsBand(1000, 1520), false);
   });
-  it("capa quadrada é limitada a 0,78 e pede o fundo", () => {
-    assert.equal(shelfCoverRatio(500, 500), SHELF_RATIO_MAX);
-    assert.equal(coverNeedsBand(500, 500), true);
-  });
-  it("capa muito estreita (1:2) é limitada a 0,60 e pede o fundo", () => {
-    assert.equal(shelfCoverRatio(500, 1000), SHELF_RATIO_MIN);
-    assert.equal(coverNeedsBand(500, 1000), true);
+  it("capa de outro formato aparece inteira sobre o fundo desfocado, sem corte", () => {
+    for (const [width, height] of [[500, 500], [500, 1000], [700, 1000], [750, 1000], [1700, 2200]] as const) assert.equal(coverNeedsBand(width, height), true, `${width}x${height}`);
   });
   it("largura ou altura zero, negativa ou inválida dão a proporção padrão, sem erro", () => {
     for (const [width, height] of [[0, 100], [100, 0], [0, 0], [-5, 10], [Number.NaN, 10], [10, Infinity]] as const) {
       assert.equal(shelfCoverRatio(width, height), SHELF_RATIO_DEFAULT);
       assert.equal(coverNeedsBand(width, height), false);
     }
-  });
-  it("um livro de proporção dentro da faixa não pede fundo e mantém a proporção exata", () => {
-    for (const ratio of [.62, .667, .7, .75]) { assert.equal(coverNeedsBand(ratio * 1000, 1000), false); assert.ok(Math.abs(shelfCoverRatio(ratio * 1000, 1000) - ratio) < 1e-9); }
   });
 });
 

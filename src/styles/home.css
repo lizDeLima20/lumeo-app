@@ -36,10 +36,7 @@
 .audiobook-main-player__times { display:flex; justify-content:space-between; width:100%; color:var(--color-muted); font-size:.7rem; font-variant-numeric:tabular-nums; }
 .audiobook-main-player__controls { display:grid; grid-template-columns:repeat(3,2.8rem); justify-content:center; gap:.7rem; }
 .audiobook-main-player__controls button { display:grid; width:2.8rem; height:2.8rem; place-items:center; padding:0; border:1px solid color-mix(in srgb,var(--color-primary) 50%,var(--color-border)); border-radius:50%; color:var(--color-text); background:color-mix(in srgb,var(--color-surface) 88%,var(--color-primary) 12%); font-size:.9rem; font-weight:850; }
-.audiobook-main-player__controls button:nth-child(2) { color:var(--color-on-primary,#fff); background:var(--color-primary); }
 .audiobook-main-player__controls button:disabled { opacity:.35; }
-.audiobook-main-player__secondary { display:grid; grid-template-columns:3.25rem minmax(4rem,5.25rem) 3.25rem; justify-content:center; align-items:center; gap:.5rem; }
-.audiobook-main-player__secondary button,.audiobook-main-player__secondary select { min-width:0; min-height:2.15rem; border:1px solid color-mix(in srgb,var(--color-primary) 38%,var(--color-border)); border-radius:.65rem; color:var(--color-text); background:transparent; font-size:.73rem; font-weight:750; }
 .audiobook-collections-carousel { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(8rem,42%); gap:1rem; width:100%; min-width:0; padding:.35rem .15rem .7rem; overflow-x:auto; overflow-y:hidden; touch-action:pan-x; overscroll-behavior-inline:contain; scroll-snap-type:x proximity; scrollbar-width:none; }
 .audiobook-collections-carousel::-webkit-scrollbar { display:none; }
 .audiobook-collection-card { display:grid; min-width:0; gap:.38rem; justify-items:start; padding:.2rem; scroll-snap-align:start; overflow:visible; border:0; color:var(--color-text); background:transparent; text-align:left; }
@@ -212,6 +209,82 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .audiobook-turntable__record,.audiobook-lp__disc,.audiobook-turntable__arm { animation:none !important; transition-duration:.01ms !important; }
+}
+
+/* Lumeo audio player: dark and warm, gold and cream highlights; purple only as a faint glow.
+   Controls follow the player design: "15" on both sides, skip marks, a gold play disc. */
+.audiobook-main-player,.audiobook-full-player__panel,.audiobook-miniplayer { --audio-gold:#e8c27c; --audio-gold-deep:#c99a4a; --audio-cream:#f5ead4; --audio-muted:#b9ad98; --audio-track:rgba(245,234,212,.16); color:var(--audio-cream); }
+.audiobook-main-player { border-color:rgba(232,194,124,.38); background:radial-gradient(120% 70% at 50% 0,rgba(126,84,179,.12),transparent 62%),linear-gradient(165deg,#1d1922,#131017); box-shadow:0 .6rem 1.6rem rgba(0,0,0,.35),inset 0 1px rgba(245,234,212,.06); }
+.audiobook-main-player__title { color:var(--audio-cream); }
+.audiobook-main-player__collection { color:var(--audio-muted); }
+.audiobook-main-player__status { color:var(--audio-gold); }
+.audiobook-full-player__panel { border-color:rgba(232,194,124,.34); background:radial-gradient(120% 50% at 50% 0,rgba(126,84,179,.14),transparent 60%),linear-gradient(170deg,#1d1922,#120f16); }
+.audiobook-full-player__collection,.audiobook-full-player__close { color:var(--audio-muted); }
+.audiobook-full-player__download { color:var(--audio-cream); background:rgba(232,194,124,.14); }
+.audiobook-miniplayer { border-color:rgba(232,194,124,.34); background:linear-gradient(165deg,#1f1b24,#16131a); }
+.audiobook-miniplayer__collection { color:var(--audio-muted); }
+
+/* Progress: a thin cream track, gold up to the playhead. */
+.audiobook-main-player__timeline,.audiobook-full-player__timeline { -webkit-appearance:none; appearance:none; width:100%; height:1.1rem; margin:.15rem 0 0; padding:0; background:transparent; accent-color:var(--audio-gold); cursor:pointer; }
+.audiobook-main-player__timeline::-webkit-slider-runnable-track,.audiobook-full-player__timeline::-webkit-slider-runnable-track { height:.28rem; border-radius:999px; background:linear-gradient(90deg,var(--audio-gold) 0 var(--audiobook-fill,0%),var(--audio-track) var(--audiobook-fill,0%)); }
+.audiobook-main-player__timeline::-webkit-slider-thumb,.audiobook-full-player__timeline::-webkit-slider-thumb { -webkit-appearance:none; width:.8rem; height:.8rem; margin-top:-.26rem; border:0; border-radius:50%; background:var(--audio-gold); box-shadow:0 0 0 .2rem rgba(232,194,124,.22); }
+.audiobook-main-player__timeline::-moz-range-track,.audiobook-full-player__timeline::-moz-range-track { height:.28rem; border-radius:999px; background:var(--audio-track); }
+.audiobook-main-player__timeline::-moz-range-progress,.audiobook-full-player__timeline::-moz-range-progress { height:.28rem; border-radius:999px; background:var(--audio-gold); }
+.audiobook-main-player__timeline:disabled,.audiobook-full-player__timeline:disabled { opacity:.45; cursor:default; }
+
+/* Times row: elapsed, speed in the middle, total. */
+.audiobook-main-player__times,.audiobook-full-player__times { display:grid; grid-template-columns:1fr auto 1fr; align-items:center; width:100%; margin-top:-.1rem; color:var(--audio-muted); font-size:.72rem; font-variant-numeric:tabular-nums; }
+.audiobook-main-player__times > :first-child,.audiobook-full-player__times > :first-child { justify-self:start; }
+.audiobook-main-player__times > :last-child,.audiobook-full-player__times > :last-child { justify-self:end; }
+/* The open full player covers everything, the fixed mini player and the bottom bar included. */
+.audiobook-full-player { z-index:60; }
+.audiobook-speed { min-width:0; min-height:1.7rem; padding:0 .35rem; border:0; border-radius:.5rem; color:var(--audio-cream); background:transparent; font:750 .74rem/1 var(--font-family); text-align:center; text-align-last:center; cursor:pointer; }
+.audiobook-speed:focus-visible { outline:2px solid var(--audio-gold); outline-offset:1px; }
+.audiobook-speed option { color:#f5ead4; background:#1d1922; }
+
+/* The five controls: 15 · previous · play · next · 15. */
+.audiobook-main-player__controls,.audiobook-full-player__controls { display:grid; grid-template-columns:repeat(2,minmax(2.6rem,1fr)) 3.6rem repeat(2,minmax(2.6rem,1fr)); align-items:center; justify-items:center; width:100%; max-width:21rem; gap:.2rem; margin:.1rem auto 0; }
+.audiobook-control { display:grid; width:2.75rem; height:2.75rem; place-items:center; padding:0; border:0; border-radius:50%; color:var(--audio-cream); background:transparent; font:850 1rem/1 var(--font-family); letter-spacing:-.01em; cursor:pointer; -webkit-tap-highlight-color:transparent; }
+.audiobook-control:not(:disabled):active { transform:scale(.94); }
+.audiobook-control:focus-visible { outline:2px solid var(--audio-gold); outline-offset:2px; }
+.audiobook-control:disabled { opacity:.35; cursor:default; }
+.audiobook-control__icon { width:1.3rem; height:1.3rem; }
+.audiobook-control--toggle { width:3.35rem; height:3.35rem; color:#211707; background:radial-gradient(circle at 35% 30%,#f6dca4,var(--audio-gold) 55%,var(--audio-gold-deep)); box-shadow:0 .4rem 1rem rgba(201,154,74,.32),inset 0 1px rgba(255,248,230,.55); }
+.audiobook-control--toggle .audiobook-control__icon { width:1.45rem; height:1.45rem; }
+.audiobook-control--toggle[data-mode="play"] .audiobook-control__icon { transform:translateX(.08rem); }
+.audiobook-control__spinner { width:1.25rem; height:1.25rem; border:2.5px solid currentColor; border-right-color:transparent; border-radius:50%; animation:audiobook-download-spin .8s linear infinite; }
+.audiobook-control__percent { font-size:.78rem; font-weight:850; }
+.audiobook-main-player__controls button.audiobook-control,.audiobook-full-player__controls button.audiobook-control { min-width:0; border:0; background-color:transparent; }
+.audiobook-main-player__controls button.audiobook-control--toggle,.audiobook-full-player__controls button.audiobook-control--toggle { width:3.35rem; height:3.35rem; border-radius:50%; color:#211707; background:radial-gradient(circle at 35% 30%,#f6dca4,var(--audio-gold) 55%,var(--audio-gold-deep)); }
+.audiobook-miniplayer__toggle.audiobook-control--toggle { width:2.5rem; height:2.5rem; }
+.audiobook-miniplayer__toggle .audiobook-control__icon { width:1.15rem; height:1.15rem; }
+.audiobook-full-player__options { justify-content:flex-end; }
+.audiobook-full-player__options button { border-color:rgba(232,194,124,.3); color:var(--audio-cream); background:rgba(245,234,212,.05); }
+.audiobook-full-player__chapter button.is-current { color:var(--audio-gold); background:rgba(232,194,124,.12); }
+.audiobook-miniplayer__progress::after { background:var(--audio-gold); }
+
+/* The record: neutral black vinyl with a warm sheen, a gold rim and a larger centre label. The
+   cover of the audio (or of its folder) fills the label, round, and turns with the record. */
+.audiobook-turntable { background:radial-gradient(circle at 30% 25%,rgba(245,234,212,.08),transparent 55%),linear-gradient(145deg,#2a2530,#121015 64%); box-shadow:0 .5rem 1.1rem rgba(0,0,0,.4),inset 0 0 0 1px rgba(232,194,124,.32); }
+.audiobook-turntable__record { background:radial-gradient(circle at center,transparent 0 27%,#0d0c10 27.5% 29%,transparent 29.5%),repeating-radial-gradient(circle at center,#26232b 0 1.6%,#0e0d11 2% 3.9%); box-shadow:inset 0 0 0 1px rgba(245,234,212,.1),.22rem .4rem .7rem rgba(0,0,0,.45); }
+.audiobook-turntable__record::before { border-color:rgba(232,194,124,.14); box-shadow:0 0 0 .55rem rgba(245,234,212,.025),0 0 0 1.05rem rgba(245,234,212,.02); }
+.audiobook-turntable__record::after { position:absolute; inset:0; border-radius:50%; background:conic-gradient(from 20deg,transparent 0 12%,rgba(245,234,212,.09) 16%,transparent 22% 62%,rgba(245,234,212,.06) 66%,transparent 72%); content:""; pointer-events:none; }
+.audiobook-turntable__label { width:54%; background:radial-gradient(circle at 35% 28%,#f8e7bf,#e2b968 52%,#a87a35); box-shadow:inset 0 0 0 .18rem rgba(33,23,7,.35),0 .15rem .45rem rgba(0,0,0,.45); }
+.audiobook-turntable__cover { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; border-radius:50%; }
+.audiobook-turntable__brand { top:22%; color:#3a2810; font-size:clamp(.42rem,2.1vw,.66rem); text-shadow:none; }
+.audiobook-turntable__note { color:#3a2810; font-size:clamp(1.25rem,7vw,2.1rem); }
+.audiobook-turntable__hole { width:5.5%; background:#141117; box-shadow:0 0 0 2px rgba(245,234,212,.85),inset 0 1px 2px #000; }
+.audiobook-turntable__arm { border-color:#e4dccb; }
+.audiobook-cover--placeholder::before { background:radial-gradient(circle at center,#e2b968 0 22%,#0d0c10 23% 25%,transparent 26%),repeating-radial-gradient(circle at center,#26232b 0 4%,#0e0d11 5% 9%); }
+@media (prefers-reduced-motion: reduce) { .audiobook-control__spinner { animation:none; border-right-color:currentColor; opacity:.7; } }
+/* A phone on its side: the record on the left, title, progress and controls on the right, so the
+   whole player fits the short screen. */
+@media (orientation: landscape) and (max-height: 34rem) {
+  .audiobook-main-player { grid-template-columns:minmax(0,auto) minmax(0,1fr); column-gap:1.25rem; row-gap:.35rem; align-items:center; justify-items:stretch; padding:.6rem 1rem; text-align:left; }
+  .audiobook-main-player__visual { grid-column:1; grid-row:1 / span 4; width:min(42dvh,10.5rem); }
+  .audiobook-main-player__copy,.audiobook-main-player__timeline,.audiobook-main-player__times,.audiobook-main-player__controls { grid-column:2; }
+  .audiobook-main-player__controls { justify-self:start; margin:0; }
+  .audiobooks-view.is-main-player-visible .audiobook-miniplayer { visibility:hidden; opacity:0; pointer-events:none; }
 }
 
 /* Lumeo Premium. Same cards and colours as the rest of the app; the free plan's banner (a native

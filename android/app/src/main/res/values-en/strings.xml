@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The audiobook player's notification and lock-screen controls; Android picks the phone's language. -->
+<resources>
+    <string name="audiobook_channel_name">Audiobooks playing</string>
+    <string name="audiobook_rewind">Back 15 seconds</string>
+    <string name="audiobook_forward">Forward 15 seconds</string>
+    <string name="audiobook_close">Close the player</string>
+    <string name="audiobook_previous">Previous chapter</string>
+    <string name="audiobook_next">Next chapter</string>
+    <string name="audiobook_play">Play</string>
+    <string name="audiobook_pause">Pause</string>
+</resources>

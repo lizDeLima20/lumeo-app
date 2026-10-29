@@ -40,6 +40,8 @@ export interface GoogleDriveLibraryEntry {
   folderPath?: Array<{ id: string; name: string }>;
   /** Drive's short-lived thumbnail URL from the listing, used to build a cached cover. */
   thumbnailLink?: string;
+  /** Listed from a Lumeo catalog (books/, covers/, catalog.json): its genre is the catalog's. */
+  fromCatalog?: boolean;
 }
 export interface GoogleDriveSyncTask { folderId: string; genre: string; resourceKey?: string; pageToken?: string; collectionPath?: string[];
   /** Ancestry below the source root (ids and names); empty for the root itself. */

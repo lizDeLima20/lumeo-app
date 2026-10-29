@@ -125,7 +125,7 @@ describe("I18nManager", () => {
       "study.notebook.definitionLabel", "study.notebook.editNote", "study.notebook.filterAnnotation",
       "study.notebook.filterBookmark", "study.notebook.groupByChapter", "study.notebook.noteLabel",
       "study.notebook.previousEntry", "study.notebook.sortLabel", "study.notebook.typeAnnotation",
-      "study.notebook.typeBookmark", "ui.book.openLabel",
+      "study.notebook.typeBookmark", "ui.book.openLabel", "language.continue", "shelf.renameCancel",
     ]);
     const unexpectedEn = keys(PT_BR).filter(key => EN_US[key] === PT_BR[key] && !EN_LEGITIMATE_MATCHES.has(key));
     const unexpectedEs = keys(PT_BR).filter(key => ES[key] === PT_BR[key] && !ES_LEGITIMATE_MATCHES.has(key));

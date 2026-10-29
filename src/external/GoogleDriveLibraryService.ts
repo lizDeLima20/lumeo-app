@@ -5,6 +5,8 @@ import { GoogleIdentityServices } from "../services/GoogleIdentityServices";
 import { NativeGoogleDriveAuthorization } from "../services/NativeGoogleDriveAuthorization";
 import { PublicGoogleDriveTransport, type PublicDriveRequestFailure } from "./PublicGoogleDriveTransport";
 export interface GoogleLibraryFile { id: string; name: string; mimeType: string; size?: string; modifiedTime?: string; resourceKey?: string;
+  /** Only on a Drive shortcut, before it is resolved to the file it points to. */
+  shortcutDetails?: { targetId?: string; targetMimeType?: string; targetResourceKey?: string };
   /** Drive's own short-lived thumbnail URL (hours), when Drive rendered one. */
   thumbnailLink?: string; hasThumbnail?: boolean; }
 class GoogleDriveRequestError extends Error {
@@ -17,6 +19,10 @@ export class GoogleDriveLibraryService {
   public static readonly FOLDER = "application/vnd.google-apps.folder";
   /** Largest catalog.json accepted (characters): ~4 KB per record leaves room for ~8000 books. */
   public static readonly MAX_CATALOG_CHARS = 32 * 1024 * 1024;
+  /** Largest book file the app downloads (the whole file is held in memory while it arrives). */
+  public static readonly MAX_BOOK_BYTES = 256 * 1024 * 1024;
+  /** How long a book download may receive nothing before it counts as stalled. */
+  public static readonly DOWNLOAD_STALL_MS = 45_000;
   private token = ""; private expires = 0; private loading: Promise<void> | null = null;
   private readonly downloads = new Map<string, Promise<File>>();
   private readonly authorization: GoogleDriveAuthorizationProvider;
@@ -110,10 +116,10 @@ export class GoogleDriveLibraryService {
       const folder = await (await this.request(`files/${encodeURIComponent(id)}?fields=mimeType&supportsAllDrives=true`, timed.signal, { id, key }, {}, true)).json() as GoogleLibraryFile;
       if (folder.mimeType !== GoogleDriveLibraryService.FOLDER) throw this.error();
       const query = new URLSearchParams({ q: `'${id}' in parents and trashed=false`, pageSize: String(Math.min(1000, Math.max(1, pageSize))),
-        fields: "nextPageToken,files(id,name,mimeType,size,modifiedTime,resourceKey,thumbnailLink,hasThumbnail)", orderBy: "folder,name_natural", supportsAllDrives: "true", includeItemsFromAllDrives: "true" });
+        fields: "nextPageToken,files(id,name,mimeType,size,modifiedTime,resourceKey,thumbnailLink,hasThumbnail,shortcutDetails(targetId,targetMimeType,targetResourceKey))", orderBy: "folder,name_natural", supportsAllDrives: "true", includeItemsFromAllDrives: "true" });
       if (pageToken) query.set("pageToken", pageToken);
       const result = await (await this.request(`files?${query}`, timed.signal, { id, key })).json() as { files: GoogleLibraryFile[]; nextPageToken?: string };
-      return { ...result, files: Array.isArray(result.files) ? result.files : [] };
+      return { ...result, files: Array.isArray(result.files) ? result.files.flatMap(resolveShortcut) : [] };
     } catch (error) {
       if (error instanceof GoogleDriveRequestError) throw this.accessError(error.status, error.reason);
       throw error;
@@ -238,21 +244,28 @@ export class GoogleDriveLibraryService {
     throw last;
   }
   private async downloadOnce(file: GoogleLibraryFile, signal: AbortSignal, progress: (percent: number | null) => void): Promise<File> {
-    const max = 256 * 1024 * 1024, size = Number(file.size) || 0;
-    if (size > max || !/\.(pdf|epub|cbr|cbz)$/i.test(file.name)) throw new BookDownloadError("EPUB_INVALID", "VALIDATING", file.id);
+    const max = GoogleDriveLibraryService.MAX_BOOK_BYTES, listed = Number(file.size) || 0;
+    if (!/\.(pdf|epub|cbr|cbz)$/i.test(file.name)) throw new BookDownloadError("EPUB_INVALID", "VALIDATING", file.id);
+    if (listed > max) throw new BookDownloadError("DOWNLOAD_TOO_LARGE", "VALIDATING", file.id);
     const endpoint = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}`;
     StartTelemetry.request(file.id, endpoint, "DOWNLOADING");
-    const timed = portableTimeout(signal, 120_000);
+    // A large book on a slow phone connection can take many minutes and still be healthy: the
+    // download is given up only when the connection stops sending, never for its total time.
+    const timed = stallTimeout(signal, GoogleDriveLibraryService.DOWNLOAD_STALL_MS);
     try {
       const response = await this.request(`files/${encodeURIComponent(file.id)}?alt=media&supportsAllDrives=true`, timed.signal, { id: file.id, key: file.resourceKey });
       const reader = response.body?.getReader(); if (!reader) throw new BookDownloadError("MOBILE_API_UNSUPPORTED", "DOWNLOADING", file.id);
+      // The size Drive listed, or else the length of the response itself (when it is not
+      // compressed); with either, a file that arrives short is never saved as a book.
+      const size = listed || expectedLength(response);
+      if (size > max) { await reader.cancel().catch(() => undefined); throw new BookDownloadError("DOWNLOAD_TOO_LARGE", "VALIDATING", file.id); }
       progress(size ? 0 : null);
       let bytes = 0; const chunks: BlobPart[] = [];
       try { while (true) { assertNotAborted(timed.signal); const { done, value } = await reader.read(); if (done) break;
-        bytes += value.byteLength; if (bytes > max) throw new BookDownloadError("EPUB_INVALID", "VALIDATING", file.id);
+        timed.touch(); bytes += value.byteLength; if (bytes > max) throw new BookDownloadError("DOWNLOAD_TOO_LARGE", "VALIDATING", file.id);
         chunks.push(new Uint8Array(value).buffer); progress(size ? Math.min(100, Math.round(bytes / size * 100)) : null);
       } } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
-      assertNotAborted(timed.signal); if (size && bytes !== size) throw new BookDownloadError("DOWNLOAD_NETWORK_FAILED", "DOWNLOADING", file.id, undefined, true);
+      assertNotAborted(timed.signal); if (size && bytes !== size) throw new BookDownloadError("DOWNLOAD_INCOMPLETE", "DOWNLOADING", file.id, undefined, true);
       StartTelemetry.request(file.id, endpoint, "VALIDATING");
       const fallback = file.name.endsWith(".epub") ? "application/epub+zip" : file.name.endsWith(".cbz") ? "application/x-cbz" : file.name.endsWith(".cbr") ? "application/x-cbr" : "application/pdf";
       return new File(chunks, file.name, { type: file.mimeType || fallback });
@@ -263,6 +276,10 @@ export class GoogleDriveLibraryService {
   }
   private classifyDownloadError(error: unknown, bookId: string, timedOut: boolean): BookDownloadError {
     if (error instanceof BookDownloadError) return error;
+    // Drive has the item but will not give its bytes: a Google Docs file, or one Drive flagged.
+    if (error instanceof GoogleDriveRequestError && ["fileNotDownloadable", "cannotDownloadFile", "cannotDownloadAbusiveFile"].includes(error.reason ?? "")) {
+      return new BookDownloadError("DOWNLOAD_NOT_DOWNLOADABLE", "DOWNLOADING", bookId, error.status, false, error);
+    }
     if (error instanceof GoogleDriveRequestError) {
       const code = error.status === 401 ? "DOWNLOAD_HTTP_401" : error.status === 403 ? "DOWNLOAD_HTTP_403" : error.status === 404 ? "DOWNLOAD_HTTP_404" : error.status === 429 ? "DOWNLOAD_HTTP_429" : "DOWNLOAD_URL_FAILED";
       return new BookDownloadError(code, "DOWNLOADING", bookId, error.status, error.status >= 500 || error.status === 429, error);
@@ -285,6 +302,30 @@ function assertNotAborted(signal: AbortSignal): void { if (signal.aborted) throw
 function audioMime(name: string): string {
   const extension = name.split(".").pop()?.toLocaleLowerCase("en-US");
   return extension === "mp3" ? "audio/mpeg" : extension === "m4a" || extension === "m4b" ? "audio/mp4" : extension === "flac" ? "audio/flac" : extension === "aac" ? "audio/aac" : extension === "wav" ? "audio/wav" : extension === "opus" ? "audio/ogg; codecs=opus" : "audio/ogg";
+}
+/** A Drive shortcut stands for the file it points to: that file is what is listed, opened and
+ *  downloaded (a shortcut has no bytes of its own). Shortcuts to folders, or to Google Docs files
+ *  that cannot be downloaded, are left out. */
+export function resolveShortcut(file: GoogleLibraryFile): GoogleLibraryFile[] {
+  if (file.mimeType !== "application/vnd.google-apps.shortcut") return [file];
+  const target = file.shortcutDetails;
+  if (!target?.targetId || !target.targetMimeType || target.targetMimeType.startsWith("application/vnd.google-apps.")) return [];
+  const { shortcutDetails: _shortcut, size: _size, ...rest } = file;
+  return [{ ...rest, id: target.targetId, mimeType: target.targetMimeType, resourceKey: target.targetResourceKey }];
+}
+/** The length of a response body as it will be read, when the server says it and it is not compressed. */
+function expectedLength(response: Response): number {
+  if (response.headers.get("content-encoding")) return 0;
+  const length = Number(response.headers.get("content-length"));
+  return Number.isFinite(length) && length > 0 ? length : 0;
+}
+/** Aborts when `idleMilliseconds` pass with no `touch()` - nothing received - or when `parent` aborts. */
+export function stallTimeout(parent: AbortSignal, idleMilliseconds: number): { signal: AbortSignal; timedOut: boolean; touch(): void; dispose(): void } {
+  const controller = new AbortController(); let timedOut = false, timer: ReturnType<typeof setTimeout> | undefined;
+  const abort = (): void => controller.abort(); parent.addEventListener("abort", abort, { once: true });
+  const arm = (): void => { clearTimeout(timer); timer = setTimeout(() => { timedOut = true; controller.abort(); }, idleMilliseconds); };
+  arm();
+  return { signal: controller.signal, get timedOut() { return timedOut; }, touch: arm, dispose: () => { clearTimeout(timer); parent.removeEventListener("abort", abort); } };
 }
 function portableTimeout(parent: AbortSignal, milliseconds: number): { signal: AbortSignal; timedOut: boolean; dispose(): void } {
   const controller = new AbortController(); let timedOut = false;

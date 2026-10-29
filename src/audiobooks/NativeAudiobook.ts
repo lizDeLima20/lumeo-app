@@ -5,6 +5,8 @@ export interface NativeAudiobookItem { id: string; uri: string; title: string; c
 export interface NativeAudiobookState {
   id: string | null; chapter: string | null; index: number; count: number; playing: boolean; playWhenReady: boolean; buffering: boolean; ended: boolean; idle: boolean;
   positionMs: number; durationMs: number; speed: number; cachedPercent: number; error?: string;
+  /** The cover inside the audio file, sent once per chapter (a data URL). */
+  artwork?: string;
 }
 interface NativeAudiobookPlugin extends Plugin {
   open(options: { items: NativeAudiobookItem[]; index: number; positionMs: number; speed: number; play: boolean; headers: Record<string, string> }): Promise<NativeAudiobookState>;
@@ -12,6 +14,8 @@ interface NativeAudiobookPlugin extends Plugin {
   next(): Promise<NativeAudiobookState>; previous(): Promise<NativeAudiobookState>;
   seekTo(options: { positionMs: number }): Promise<NativeAudiobookState>; seekBy(options: { deltaMs: number }): Promise<NativeAudiobookState>;
   setSpeed(options: { speed: number }): Promise<NativeAudiobookState>; getState(): Promise<NativeAudiobookState>;
+  /** Where the player itself left each chapter (it keeps playing after the screen is closed). */
+  savedPositions(): Promise<{ items: Record<string, { positionMs: number; durationMs: number; at: number }> }>;
   addListener(event: "state", listener: (state: NativeAudiobookState) => void): Promise<PluginListenerHandle>;
 }
 

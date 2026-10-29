@@ -2,7 +2,7 @@ import type { ImportedFile } from "../importers/BookImporter";
 import { GoogleDriveUrlParser } from "../importers/GoogleDriveUrlParser";
 import { LocalFileImporter } from "../importers/LocalFileImporter";
 import { Genre } from "../models/Genre";
-import { Book, type BookContentType } from "../models/Book";
+import { Book, type BookContentType, type BookData } from "../models/Book";
 import type { BookRepository } from "../repositories/BookRepository";
 import type { GenreRepository } from "../repositories/GenreRepository";
 import { GoogleDriveLibraryService, type GoogleLibraryFile } from "../external/GoogleDriveLibraryService";
@@ -10,6 +10,7 @@ import { DuplicateBookImportError, type ImportManager, type ImportMetadata } fro
 import type { CoverService } from "./CoverService";
 import { resolvePersonalDriveGenre } from "./PersonalDriveGenreResolver";
 import { I18nManager } from "../i18n/I18nManager";
+import { driveShelfPath, shelfForDriveFolder, type DriveShelfTarget } from "./DriveShelves";
 
 /** Imports only files the signed-in Google account can read. No cookies, server proxy or
  * catalogue is involved. Folder names are copied into local genres and never written back. */
@@ -46,11 +47,20 @@ export class PersonalDriveImporter {
    * separate, so a large folder never fills device storage unexpectedly. */
   public async importListedFile(file: GoogleLibraryFile, genre: string, signal: AbortSignal,
     contentType: BookContentType = "book",
-    progress: (done: number, total: number | null, name: string, percent?: number | null) => void): Promise<Book> {
+    progress: (done: number, total: number | null, name: string, percent?: number | null) => void,
+    shelf?: DriveShelfTarget | null): Promise<Book> {
     await this.drive.prepare(); if (!this.drive.authorized) await this.drive.connect();
     // The listed entry already carries its final genre (resolved while listing, or a catalog
-    // folder's exact name); resolving again would rename a catalog genre on download.
-    return this.importFile(file, genre.trim() || "Sem gênero", signal, progress, 0, 1, contentType);
+    // folder's exact name); resolving again would rename a catalog genre on download. A link
+    // shelved by its folders (see DriveShelves) goes to the shelf linked to its folder instead.
+    return this.importFile(file, genre.trim() || "Sem gênero", signal, progress, 0, 1, contentType, shelf ?? undefined);
+  }
+
+  /** Moves a downloaded book to its Drive folder's shelf (see pendingDriveShelfMoves). */
+  public async shelve(book: Book, shelf: DriveShelfTarget): Promise<Book> {
+    const genre = await shelfForDriveFolder(this.genres, shelf, await this.books.getAll());
+    const moved = copyBook(book, { genreId: genre.id, collectionPath: book.collectionPath || driveShelfPath(shelf) });
+    await this.books.save(moved); return moved;
   }
 
   /** Reclassifies only downloaded PDFs from this source. The original file, cover, id and
@@ -75,7 +85,7 @@ export class PersonalDriveImporter {
     if (listing.nextPageToken) await this.walk(folderId, genre, signal, output, listing.nextPageToken);
   }
 
-  private async importFile(file: GoogleLibraryFile, genreName: string, signal: AbortSignal, progress: (done: number, total: number | null, name: string, percent?: number | null) => void, done: number, total: number | null, requestedContentType: BookContentType = "book"): Promise<Book> {
+  private async importFile(file: GoogleLibraryFile, genreName: string, signal: AbortSignal, progress: (done: number, total: number | null, name: string, percent?: number | null) => void, done: number, total: number | null, requestedContentType: BookContentType = "book", shelf?: DriveShelfTarget): Promise<Book> {
     const sourceId = `drive:${file.id}`;
     const existing = (await this.books.getAll()).find(book => book.catalogBookId === sourceId);
     const sourceVersion = file.modifiedTime ?? `${file.name}:${file.size ?? ""}`;
@@ -87,10 +97,11 @@ export class PersonalDriveImporter {
     }
     const downloaded = await this.drive.download(file, signal, percent => progress(done, total, file.name, percent));
     const imported: ImportedFile = await new LocalFileImporter().import(downloaded, "google-drive");
-    const genre = await this.genre(genreName);
+    const genre = shelf ? await shelfForDriveFolder(this.genres, shelf, await this.books.getAll()) : await this.genre(genreName);
     const title = imported.suggestedTitle || file.name;
     const metadata: ImportMetadata = { title, author: "", genreId: existing?.genreId ?? genre.id,
-      readingStatus: "unread", cover: await this.covers.fromBookFile(imported.file, imported.fileType, title), contentType: imported.fileType === "cbr" || imported.fileType === "cbz" ? "comic" : requestedContentType };
+      readingStatus: "unread", cover: await this.covers.fromBookFile(imported.file, imported.fileType, title), contentType: imported.fileType === "cbr" || imported.fileType === "cbz" ? "comic" : requestedContentType,
+      ...(shelf ? { collectionPath: driveShelfPath(shelf) } : {}) };
     // A Drive book is identified by its Drive file, not by its name: two different files with the
     // same name ("Volume 1.pdf" of two series, two editions in two folders) are both kept. The very
     // same bytes already in the library (the file is in another source too) are not stored twice:
@@ -107,6 +118,8 @@ export class PersonalDriveImporter {
   }
 }
 function fileIsComicArchive(file: Pick<GoogleLibraryFile, "name" | "mimeType">): boolean { return /\.(cbr|cbz)$/i.test(file.name) || /(?:cbr|cbz|comicbook)/i.test(file.mimeType); }
-function copyWithContentType(book: Book, contentType: BookContentType): Book {
-  return new Book({ id: book.id, title: book.title, author: book.author, genreId: book.genreId, cover: book.cover, fileType: book.fileType, fileName: book.fileName, fileSize: book.fileSize, mimeType: book.mimeType, readingStatus: book.readingStatus, createdAt: book.createdAt, updatedAt: new Date(), currentLocation: book.currentLocation, progressPercent: book.progressPercent, collectionId: book.collectionId, conversionStatus: book.conversionStatus, availability: book.availability, volume: book.volume, summary: book.summary, description: book.description, publicationYear: book.publicationYear, series: book.series, documentMode: book.documentMode, textCapability: book.textCapability, limaCapability: book.limaCapability, offlineAvailability: book.offlineAvailability, contentType, collectionPath: book.collectionPath, catalogBookId: book.catalogBookId, sourceVersion: book.sourceVersion, source: book.source });
+function copyWithContentType(book: Book, contentType: BookContentType): Book { return copyBook(book, { contentType }); }
+/** The same book (same id, file, cover and reading position) with some fields changed. */
+export function copyBook(book: Book, changes: Partial<BookData>): Book {
+  return new Book({ id: book.id, title: book.title, author: book.author, genreId: book.genreId, cover: book.cover, fileType: book.fileType, fileName: book.fileName, fileSize: book.fileSize, mimeType: book.mimeType, readingStatus: book.readingStatus, createdAt: book.createdAt, updatedAt: new Date(), currentLocation: book.currentLocation, progressPercent: book.progressPercent, collectionId: book.collectionId, conversionStatus: book.conversionStatus, availability: book.availability, volume: book.volume, summary: book.summary, description: book.description, publicationYear: book.publicationYear, series: book.series, documentMode: book.documentMode, textCapability: book.textCapability, limaCapability: book.limaCapability, offlineAvailability: book.offlineAvailability, contentType: book.contentType, collectionPath: book.collectionPath, catalogBookId: book.catalogBookId, sourceVersion: book.sourceVersion, source: book.source, ...changes });
 }

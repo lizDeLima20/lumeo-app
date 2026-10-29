@@ -2,7 +2,8 @@ export type BookDownloadStage = "PREPARING" | "DOWNLOADING" | "VALIDATING" | "SA
 export type BookDownloadCode =
   | "CATALOG_BOOK_NOT_FOUND" | "DOWNLOAD_URL_FAILED" | "DOWNLOAD_HTTP_401" | "DOWNLOAD_HTTP_403"
   | "DOWNLOAD_HTTP_404" | "DOWNLOAD_HTTP_429" | "DOWNLOAD_CORS_FAILED" | "DOWNLOAD_NETWORK_FAILED" | "EPUB_INVALID"
-  | "INDEXEDDB_SAVE_FAILED" | "DOWNLOAD_ALREADY_RUNNING" | "MOBILE_API_UNSUPPORTED" | "DOWNLOAD_TIMEOUT";
+  | "INDEXEDDB_SAVE_FAILED" | "DOWNLOAD_ALREADY_RUNNING" | "MOBILE_API_UNSUPPORTED" | "DOWNLOAD_TIMEOUT"
+  | "DOWNLOAD_TOO_LARGE" | "DOWNLOAD_INCOMPLETE" | "DOWNLOAD_NOT_DOWNLOADABLE";
 
 export class BookDownloadError extends Error {
   public constructor(public readonly code: BookDownloadCode, public readonly stage: BookDownloadStage,
@@ -12,7 +13,7 @@ export class BookDownloadError extends Error {
   }
   private static userMessage(code: BookDownloadCode): string {
     if (code === "DOWNLOAD_ALREADY_RUNNING") return "Este livro já está sendo baixado.";
-    if (code === "DOWNLOAD_NETWORK_FAILED" || code === "DOWNLOAD_TIMEOUT" || code === "DOWNLOAD_CORS_FAILED") return "Não foi possível baixar o livro. Tentar novamente.";
+    if (code === "DOWNLOAD_NETWORK_FAILED" || code === "DOWNLOAD_TIMEOUT" || code === "DOWNLOAD_CORS_FAILED" || code === "DOWNLOAD_INCOMPLETE") return "Não foi possível baixar o livro. Tentar novamente.";
     return "Não foi possível adicionar este livro.";
   }
 }

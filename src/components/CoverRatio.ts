@@ -1,21 +1,21 @@
 /**
- * The shape of a book on the 3D shelf follows its cover, like real books on a real shelf: the
- * face keeps its width and takes its height from the cover's proportion, so the cover fits
- * the face exactly (object-fit: contain) with no band and no crop. Very wide or very narrow
- * covers stop at the limits below and sit on their own blurred backdrop instead.
+ * Every book on the 3D shelf has the same shape, so the row reads as a tidy set of volumes of
+ * one size. A cover with another proportion is not cropped or stretched: it is fitted whole
+ * (object-fit: contain) on its own blurred backdrop (data-cover-band). The limits below are
+ * kept as named values for the callers and tests, and both equal the default shape.
  */
-export const SHELF_RATIO_MIN = 0.6;
-export const SHELF_RATIO_MAX = 0.78;
+export const SHELF_RATIO_MIN = 2 / 3;
+export const SHELF_RATIO_MAX = 2 / 3;
 export const SHELF_RATIO_DEFAULT = 2 / 3;
 
-/** Width over height of the cover, limited to what the shelf can hold; a missing or invalid
- *  size gives the default shape. */
+/** The shape the shelf draws for a cover of this size: always the shelf's single book shape
+ *  (a missing or invalid size gives the same default). */
 export function shelfCoverRatio(width: number, height: number): number {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return SHELF_RATIO_DEFAULT;
   return Math.min(SHELF_RATIO_MAX, Math.max(SHELF_RATIO_MIN, width / height));
 }
 
-/** True when the cover's own shape is outside the shelf's limits: it needs the backdrop. */
+/** True when the cover's own shape differs from the shelf's book shape: it needs the backdrop. */
 export function coverNeedsBand(width: number, height: number): boolean {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return false;
   return Math.abs(shelfCoverRatio(width, height) - width / height) / (width / height) > .03;

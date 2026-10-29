@@ -35,7 +35,8 @@ describe("conta Lumeo no Android: login obrigatório com Google pelo Firebase", 
   it("Sair da conta fica no rodapé do menu, sempre visível", () => {
     const drawer = readFileSync("src/views/MobileNavigationDrawer.ts", "utf8");
     assert.match(drawer, /this\.items\.filter\(item => item\.action !== "logout"\)/);
-    assert.match(drawer, /this\.account \? "Sair da conta" : this\.i18n\.t\("ui\.navigation\.logout"\)/);
+    // "Sair da conta" is translated now (drawer.signOut in the catalogue).
+    assert.match(drawer, /this\.account \? tr\("drawer\.signOut"\) : this\.i18n\.t\("ui\.navigation\.logout"\)/);
   });
 
   it("entrar e cadastrar são o mesmo passo: seletor de contas do Android e Firebase Authentication", () => {

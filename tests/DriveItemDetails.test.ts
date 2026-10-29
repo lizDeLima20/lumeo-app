@@ -57,7 +57,8 @@ describe("tela de detalhes: capa inteira e tudo dentro da tela", () => {
   it("mantém a proporção da capa, sem cortar nem esticar", () => {
     assert.match(rule(".drive-details__image"), /object-fit:contain/);
     assert.match(rule(".drive-details__image"), /width:100%;height:100%/);
-    assert.match(rule(".drive-details__cover"), /height:clamp\(8\.5rem,32dvh,17\.5rem\);min-height:min\(20dvh,8rem\)/, "capa moderada: cerca de um terço da altura da tela, menor em telas pequenas");
+    // Smaller than it was (32dvh, up to 17.5rem): about a quarter of the phone's height.
+    assert.match(rule(".drive-details__cover"), /height:clamp\(8rem,27dvh,14\.5rem\);min-height:min\(20dvh,8rem\)/, "capa moderada: cerca de um quarto da altura da tela, menor em telas pequenas");
   });
 
   it("ocupa a tela respeitando as áreas seguras, sem rolagem lateral", () => {

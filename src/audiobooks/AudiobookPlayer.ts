@@ -4,11 +4,18 @@ import { AudiobookProgressRepository } from "../repositories/AudiobookProgressRe
 import { LocalAudiobookFileStore } from "../services/LocalAudiobookFileStore";
 import type { AudiobookChapter } from "./AudiobookLibrary";
 import { NativeAudiobook, type NativeAudiobookItem, type NativeAudiobookState } from "./NativeAudiobook";
+import { I18nManager, type TranslationKey } from "../i18n/I18nManager";
 
-export interface AudiobookPlayerState { chapter: AudiobookChapter | null; playing: boolean; downloading: boolean; cueing: boolean; progress: number | null; position: number; duration: number; speed: number; queueIndex: number; queueLength: number; error?: string; }
+const tr = (key: TranslationKey, parameters?: Readonly<Record<string, string | number>>): string => I18nManager.shared.t(key, parameters);
+
+export interface AudiobookPlayerState { chapter: AudiobookChapter | null; playing: boolean; downloading: boolean; cueing: boolean; progress: number | null; position: number; duration: number; speed: number; queueIndex: number; queueLength: number; error?: string;
+  /** The chapter is coming from Drive (not on the device yet): playback starts when enough arrived. */
+  loading?: boolean;
+  /** The cover inside the audio file, when it has one (a data URL). */
+  artwork?: string | null; }
 type Listener = (state: AudiobookPlayerState) => void;
 /** The Android player, as far as this class uses it (a stand-in in tests). */
-export type NativeAudiobookPlayer = Pick<typeof NativeAudiobook.plugin, "open" | "play" | "pause" | "next" | "previous" | "seekTo" | "seekBy" | "setSpeed" | "getState" | "addListener">;
+export type NativeAudiobookPlayer = Pick<typeof NativeAudiobook.plugin, "open" | "play" | "pause" | "next" | "previous" | "seekTo" | "seekBy" | "setSpeed" | "getState" | "addListener"> & Partial<Pick<typeof NativeAudiobook.plugin, "savedPositions">>;
 
 /** A single player. On Android, chapters play in Lumeo's native player, which goes on in the
  * background with controls in the notification and on the lock screen; it streams from Drive
@@ -17,7 +24,9 @@ export type NativeAudiobookPlayer = Pick<typeof NativeAudiobook.plugin, "open" |
  * service owns the public-vs-private transport decision. */
 export class AudiobookPlayer {
   private readonly audio = new Audio(); private url: string | null = null; private active: AudiobookChapter | null = null; private listeners = new Set<Listener>(); private queue: AudiobookChapter[] = [];
-  private state: AudiobookPlayerState = { chapter: null, playing: false, downloading: false, cueing: false, progress: null, position: 0, duration: 0, speed: 1, queueIndex: -1, queueLength: 0 };
+  private state: AudiobookPlayerState = { chapter: null, playing: false, downloading: false, cueing: false, progress: null, position: 0, duration: 0, speed: 1, queueIndex: -1, queueLength: 0, loading: false, artwork: null };
+  /** Covers found inside audio files, by chapter. */
+  private readonly artworks = new Map<string, string>();
   private playingRequest: Promise<void> | null = null;
   private cueGeneration = 0;
   private lastPersist = 0;
@@ -29,6 +38,8 @@ export class AudiobookPlayer {
   private readonly nativeRetried = new Set<string>();
   /** A chapter being handed to the native player; until then its events are of the old one. */
   private nativeOpening: string | null = null;
+  /** The chapter the native player has loaded (a restored chapter is shown before it is loaded). */
+  private nativeLoaded: string | null = null;
   public constructor(private readonly drive: GoogleDriveLibraryService, private readonly files: LocalAudiobookFileStore, private readonly progress: AudiobookProgressRepository,
     private readonly native: NativeAudiobookPlayer | null = NativeAudiobook.available ? NativeAudiobook.plugin : null) {
     this.audio.preload = "metadata";
@@ -37,18 +48,51 @@ export class AudiobookPlayer {
     this.audio.addEventListener("play", () => this.update({ playing: true, cueing: false, error: undefined }));
     this.audio.addEventListener("pause", () => { this.update({ playing: false, cueing: false }); void this.persist(true); });
     this.audio.addEventListener("ended", () => { this.update({ playing: false, cueing: false, position: finite(this.audio.duration) }); void this.persist(true); void this.next().catch(() => undefined); });
-    this.audio.addEventListener("error", () => this.update({ playing: false, downloading: false, cueing: false, error: "Não foi possível reproduzir este arquivo de áudio." }));
+    this.audio.addEventListener("error", () => this.update({ playing: false, downloading: false, cueing: false, error: tr("audio.error.file") }));
     if (this.native) {
       void this.native.addListener("state", value => this.nativeState(value)).catch(() => undefined);
       // A chapter may still be playing from before this screen was (re)opened.
       void this.native.getState().then(value => this.nativeState(value)).catch(() => undefined);
     }
   }
+  /**
+   * Opening the audiobooks again: the chapter listened to last comes back where it stopped,
+   * paused, so the play button continues it. A chapter heard to the end continues with the
+   * next one. Nothing happens when a chapter is already in the player.
+   */
+  public async restore(collections: ReadonlyArray<readonly AudiobookChapter[]>): Promise<void> {
+    if (this.active) return;
+    await this.mergeNativePositions();
+    if (this.active) return;
+    const queues = new Map<string, readonly AudiobookChapter[]>();
+    collections.forEach(queue => queue.forEach(chapter => queues.set(chapter.id, queue)));
+    if (!queues.size) return;
+    const saved = await this.progress.latest(new Set(queues.keys())).catch(() => null);
+    if (!saved || this.active) return;
+    const queue = queues.get(saved.audiobookId)!;
+    let index = queue.findIndex(chapter => chapter.id === saved.audiobookId), position = resumeAt(saved);
+    if (position === 0 && saved.positionSeconds > 0 && index + 1 < queue.length) { index += 1; position = resumeAt(await this.progress.get(queue[index]!.id).catch(() => null)); }
+    // A chapter the user started while the progress was read wins over the restored one.
+    if (this.active) return;
+    const chapter = queue[index]!;
+    this.queue = [...queue]; this.active = chapter;
+    this.update({ chapter, playing: false, cueing: false, downloading: false, loading: false, progress: null, position, duration: chapter.id === saved.audiobookId ? saved.durationSeconds ?? 0 : 0, queueIndex: index, queueLength: queue.length, error: undefined, artwork: this.artworks.get(chapter.id) ?? null });
+  }
+  /** Positions the native player saved after this screen was closed win over older ones here. */
+  private async mergeNativePositions(): Promise<void> {
+    const saved = await this.native?.savedPositions?.().catch(() => null);
+    for (const [id, value] of Object.entries(saved?.items ?? {})) {
+      if (!(value.at > 0)) continue;
+      const at = new Date(value.at).toISOString(), current = await this.progress.get(id).catch(() => null);
+      if (current && current.updatedAt >= at) continue;
+      await this.progress.save({ audiobookId: id, positionSeconds: value.positionMs / 1000, durationSeconds: value.durationMs / 1000 || current?.durationSeconds, updatedAt: at }).catch(() => undefined);
+    }
+  }
   public subscribe(listener: Listener): () => void { this.listeners.add(listener); listener(this.state); return () => this.listeners.delete(listener); }
   public async toggle(chapter: AudiobookChapter, queue?: readonly AudiobookChapter[]): Promise<void> {
     if (queue?.length) this.setQueue(queue);
     if (this.active?.id === chapter.id && (this.state.playing || this.state.cueing)) { this.pause(); return; }
-    if (this.active?.id === chapter.id && this.nativeActive && this.native) { await this.cueNative(chapter.id); return; }
+    if (this.active?.id === chapter.id && this.nativeActive && this.native && this.nativeLoaded === chapter.id) { await this.cueNative(chapter.id); return; }
     if (this.active?.id === chapter.id && this.audio.src) { await this.cueAndPlay(chapter.id); return; }
     await this.play(chapter, queue);
   }
@@ -101,13 +145,13 @@ export class AudiobookPlayer {
     if (this.nativeActive) void native.pause().catch(() => undefined);
     this.active = chapter; this.nativeActive = true; this.nativeCueing = true; this.nativeOpening = chapter.id;
     const queue = this.queue.some(value => value.id === chapter.id) ? this.queue : [chapter], index = queue.findIndex(value => value.id === chapter.id);
-    this.update({ chapter, playing: false, downloading: false, cueing: true, progress: null, position: 0, duration: 0, queueIndex: index, queueLength: queue.length, error: undefined });
+    this.update({ chapter, playing: false, downloading: false, cueing: true, loading: false, artwork: this.artworks.get(chapter.id) ?? null, progress: null, position: 0, duration: 0, queueIndex: index, queueLength: queue.length, error: undefined });
     const access = await this.drive.mediaAccess(privateSession).catch(() => null);
     if (!access) { this.nativeActive = false; this.nativeCueing = false; this.nativeOpening = null; throw new Error("DRIVE_MEDIA_UNAVAILABLE"); }
     const items = queue.map(value => { const file = access.file({ id: value.fileId, resourceKey: value.resourceKey }); return nativeItem(value, file.uri, file.headers); });
     const positionMs = Math.round(resumeAt(await this.progress.get(chapter.id).catch(() => null)) * 1000);
     this.lastPersist = Date.now();
-    const open = () => native.open({ items, index, positionMs, speed: this.state.speed, play: false, headers: access.headers }).finally(() => { if (this.nativeOpening === chapter.id) this.nativeOpening = null; });
+    const open = () => native.open({ items, index, positionMs, speed: this.state.speed, play: false, headers: access.headers }).then(() => { this.nativeLoaded = chapter.id; }).finally(() => { if (this.nativeOpening === chapter.id) this.nativeOpening = null; });
     await this.cueNative(chapter.id, open);
   }
   /** Same tone-arm wait as the page's player: the chapter is loaded meanwhile, and starts once
@@ -129,14 +173,20 @@ export class AudiobookPlayer {
     if (this.nativeOpening && value.id !== this.nativeOpening) return;
     const known = value.id ? this.queue.find(item => item.id === value.id) ?? (this.active?.id === value.id ? this.active : parseChapter(value.chapter)) : null;
     const chapter = known ?? this.active;
+    if (value.id) this.nativeLoaded = value.id;
+    if (value.id && value.artwork) {
+      // Embedded covers arrive as data URLs; only the last few chapters' are kept.
+      this.artworks.delete(value.id); this.artworks.set(value.id, value.artwork);
+      if (this.artworks.size > 4) this.artworks.delete(this.artworks.keys().next().value!);
+    }
     if (chapter && chapter.id !== this.active?.id) {
       // The notification, a headset or the end of a chapter moved on: resume where that one was left.
       this.active = chapter; this.lastPersist = Date.now(); void this.resumeNativeChapter(chapter.id, value);
     }
     const wasPlaying = this.state.playing;
-    this.update({ chapter, playing: value.playing, cueing: this.nativeCueing || (value.buffering && value.playWhenReady), downloading: false, progress: null,
+    this.update({ chapter, playing: value.playing, cueing: this.nativeCueing || (value.buffering && value.playWhenReady), loading: !this.nativeCueing && value.buffering && value.playWhenReady, artwork: chapter ? this.artworks.get(chapter.id) ?? null : null, downloading: false, progress: null,
       position: value.positionMs / 1000, duration: value.durationMs / 1000, speed: value.speed || this.state.speed, queueIndex: value.index, queueLength: value.count,
-      error: value.error ? "Não foi possível reproduzir este capítulo agora. Verifique a conexão e tente de novo." : undefined });
+      error: value.error ? tr("audio.error.chapterNow") : undefined });
     if (value.id && (value.durationMs > 0 || value.positionMs > 0)) void this.persistNative(value, (wasPlaying && !value.playing) || value.ended);
     if (value.error && chapter) void this.recoverNative(chapter, value.error);
   }
@@ -179,7 +229,7 @@ export class AudiobookPlayer {
     await new Promise<void>(resolve => window.setTimeout(resolve, 560));
     if (generation !== this.cueGeneration || this.active?.id !== chapterId) return;
     this.update({ cueing: false });
-    await this.audio.play().catch(error => { this.update({ cueing: false, error: "A reprodução foi bloqueada ou o formato não é suportado neste dispositivo." }); throw error; });
+    await this.audio.play().catch(error => { this.update({ cueing: false, error: tr("audio.error.blocked") }); throw error; });
   }
   private async resumeSavedPosition(): Promise<void> {
     const chapter = this.active; if (!chapter || chapter.id !== this.active?.id) return;
@@ -196,7 +246,7 @@ export class AudiobookPlayer {
 }
 function finite(value: number): number { return Number.isFinite(value) ? value : 0; }
 function clamp(value: number, min: number, max: number): number { return Math.min(max, Math.max(min, value)); }
-function message(error: unknown): string { return error instanceof Error && error.message ? error.message : "Não foi possível baixar este capítulo."; }
+function message(error: unknown): string { return error instanceof Error && error.message ? error.message : tr("audio.error.download"); }
 /** Where a chapter starts again: where it was left, or from the top once it was heard to the end. */
 export function resumeAt(saved: { positionSeconds: number; durationSeconds?: number } | null): number {
   if (!saved || !(saved.positionSeconds > 0)) return 0;

@@ -1,0 +1,4 @@
+/* A comic whose cover could not be made (Explorar, HQs): the Lumeo placeholder stays, with a clear
+   retry over it instead of an endless loading state. */
+.catalog.personal-drive-library .catalog-card__cover-retry{position:absolute;left:50%;bottom:.55rem;z-index:2;translate:-50% 0;display:inline-flex;align-items:center;gap:.3rem;max-width:calc(100% - 3rem);min-height:2rem;padding:.3rem .7rem;border:1px solid rgba(255,255,255,.35);border-radius:999px;background:rgba(18,12,28,.86);color:#fff;font:inherit;font-size:.72rem;font-weight:700;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;box-shadow:0 .3rem .8rem rgba(0,0,0,.35)}
+.catalog.personal-drive-library .catalog-card__cover-retry:focus-visible{outline:2px solid var(--color-primary);outline-offset:2px}

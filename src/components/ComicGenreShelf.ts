@@ -2,6 +2,7 @@ import type { Book } from "../models/Book";
 import type { Genre } from "../models/Genre";
 import { ComicShelfGrouping } from "../reader/comic/ComicCollectionTrail";
 import { BookShelf } from "./BookShelf";
+import { bindShelfRename, type ShelfRename } from "./ShelfRename";
 
 /** A genre made of comics, shelved the way its Drive tree is organised: one row per
  *  collection - Fênix, Deadpool, Guerras Secretas - each its own horizontal board of the
@@ -10,7 +11,7 @@ import { BookShelf } from "./BookShelf";
 export class ComicGenreShelf {
   public constructor(private readonly genre: Genre, private readonly books: readonly Book[],
     private readonly onGenreOpen: (genreId: string) => void, private readonly onBookOpen: (bookId: string) => void,
-    private readonly onBookDelete?: (bookId: string) => void | Promise<void>) {}
+    private readonly onBookDelete?: (bookId: string) => void | Promise<void>, private readonly onRename?: ShelfRename) {}
 
   /** A genre is shelved as comics only when every book in it is one: a genre that mixes
    *  books in keeps the ordinary shelf, untouched. */
@@ -26,10 +27,11 @@ export class ComicGenreShelf {
     const heading = document.createElement("button");
     heading.type = "button"; heading.className = "genre-shelf__title"; heading.textContent = this.genre.name;
     heading.addEventListener("click", () => this.onGenreOpen(this.genre.id));
+    bindShelfRename(heading, this.genre, this.onRename);
     const count = document.createElement("span");
     count.className = "genre-shelf__count"; count.textContent = `${this.books.length} ${this.books.length === 1 ? "HQ" : "HQs"}`;
     section.append(heading, count);
-    for (const row of new ComicShelfGrouping().rows(this.books)) {
+    for (const row of new ComicShelfGrouping().rows(this.books, this.genre.driveFolderId, this.genre.name)) {
       const group = document.createElement("section");
       group.className = "comic-shelf-row"; group.dataset.collection = row.key;
       const title = document.createElement("h3");

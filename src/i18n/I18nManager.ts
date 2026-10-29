@@ -46,7 +46,7 @@ export class LocaleRepository {
 
 /** Presentation formatting is centralized here; persisted values remain stable. */
 export class LocaleFormatter {
-  private readonly names: Readonly<Record<SupportedLocale, string>> = { "pt-BR": "Português (Brasil)", "en-US": "English", es: "Español" };
+  private readonly names: Readonly<Record<SupportedLocale, string>> = { "pt-BR": "Português (Brasil)", "en-US": "English (USA)", es: "Español" };
   public name(locale: SupportedLocale): string { return this.names[locale]; }
   public date(value: Date | string | number, locale: SupportedLocale, options?: Intl.DateTimeFormatOptions): string { return new Intl.DateTimeFormat(locale, options).format(new Date(value)); }
   public number(value: number, locale: SupportedLocale, options?: Intl.NumberFormatOptions): string { return new Intl.NumberFormat(locale, options).format(value); }
@@ -99,6 +99,13 @@ export class I18nManager {
   }
   /** Applies the reviewed compatibility catalogue to legacy DOM markup only. */
   public localizeTree(root: HTMLElement): void { localizeLegacyInterface(root, (key, parameters) => this.t(key, parameters)); }
+  /** The text in a given language, without switching the app to it (a preview while choosing). */
+  public tIn(locale: SupportedLocale, key: TranslationKey, parameters?: TranslationParameters): string {
+    const value = this.dictionary.translate(locale, key);
+    return value === undefined ? this.t(key, parameters) : this.interpolate(value, parameters);
+  }
+  /** True once a language was chosen and saved; until then the app follows the device's language. */
+  public async hasStoredLocale(): Promise<boolean> { return this.isSupported(await this.repository.load().catch(() => null)); }
   public plural(key: TranslationKey, count: number, parameters: TranslationParameters = {}): string {
     const [first = "", second] = this.t(key, { ...parameters, count }).split("|");
     const one = first, other = second ?? first;
@@ -108,7 +115,10 @@ export class I18nManager {
     const key = ERROR_CODE_TRANSLATION_KEYS[code as keyof typeof ERROR_CODE_TRANSLATION_KEYS];
     return key ? this.t(key) : null;
   }
-  public options(): { value: SupportedLocale; label: string }[] { return this.getAvailableLocales().map(value => ({ value, label: this.formatter.name(value) })); }
+  /** The languages as the app lists them (first-use choice, Settings). Only the order shown: the
+   *  default and the device-language detection do not depend on it. */
+  public static readonly DISPLAY_ORDER: readonly SupportedLocale[] = ["en-US", "pt-BR", "es"];
+  public options(): { value: SupportedLocale; label: string }[] { return I18nManager.DISPLAY_ORDER.map(value => ({ value, label: this.formatter.name(value) })); }
   public async setLocale(locale: SupportedLocale): Promise<void> {
     if (!this.isSupported(locale)) return;
     const previous = this.current; this.current = locale; await this.repository.save(locale); this.applyDocumentLanguage(); this.logLocaleChanged(previous, locale);

@@ -14,6 +14,7 @@ import "./styles/reading-review.css";
 import "./styles/comic.css";
 import "./styles/collections.css";
 import "./styles/catalog.css";
+import "./styles/drive-comic-covers.css";
 import "./styles/privacy.css";
 import "./styles/native-launch-splash.css";
 import { App } from "./core/App";

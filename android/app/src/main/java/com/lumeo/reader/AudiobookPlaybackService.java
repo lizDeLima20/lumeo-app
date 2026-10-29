@@ -3,6 +3,8 @@ package com.lumeo.reader;
 import android.app.PendingIntent;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
@@ -11,8 +13,10 @@ import androidx.annotation.OptIn;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.cache.CacheWriter;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
@@ -28,6 +32,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 
+import java.io.InterruptedIOException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -54,6 +59,11 @@ public class AudiobookPlaybackService extends MediaSessionService {
     private ExoPlayer player;
     private MediaSession session;
     private final ExecutorService cacheExecutor = Executors.newSingleThreadExecutor();
+    private final Handler main = new Handler(Looper.getMainLooper());
+    /** While playing, the position is written every 10 seconds. */
+    private final Runnable saveTick = new Runnable() {
+        @Override public void run() { savePosition(); if (player != null && player.isPlaying()) main.postDelayed(this, 10_000); }
+    };
     private CacheWriter writer;
     private String writerKey;
 
@@ -72,8 +82,28 @@ public class AudiobookPlaybackService extends MediaSessionService {
             .setMaxSeekToPreviousPositionMs(0)
             .build();
         player.addListener(new Player.Listener() {
-            @Override public void onMediaItemTransition(@Nullable MediaItem item, int reason) { keepCurrentChapter(); }
+            // A new chapter first gets the whole connection; writing ahead resumes once it plays.
+            // A chapter already on the device keeps the player READY (no state change follows),
+            // so the next ones are chosen here.
+            @Override public void onMediaItemTransition(@Nullable MediaItem item, int reason) {
+                String key = keyOf(item);
+                if (key != null && key.equals(writerKey)) cancelWriter();
+                if (player != null && player.getPlaybackState() == Player.STATE_READY) keepCurrentChapter();
+            }
             @Override public void onPlaybackStateChanged(int state) { if (state == Player.STATE_READY) keepCurrentChapter(); }
+            @Override public void onPlayerError(@NonNull PlaybackException error) { logError(error); }
+            @Override public void onIsPlayingChanged(boolean isPlaying) {
+                savePosition(); main.removeCallbacks(saveTick);
+                if (isPlaying) main.postDelayed(saveTick, 10_000);
+            }
+            // Leaving a chapter (next, previous, its end): where it was left is kept.
+            @Override public void onPositionDiscontinuity(@NonNull Player.PositionInfo oldPosition, @NonNull Player.PositionInfo newPosition, int reason) {
+                if (oldPosition.mediaItem != null && (newPosition.mediaItem == null || !oldPosition.mediaItem.mediaId.equals(newPosition.mediaItem.mediaId))) {
+                    // A chapter that ended by itself was heard to the end: position = duration.
+                    long position = oldPosition.positionMs, duration = reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION ? position : 0;
+                    AudiobookMedia.savePosition(AudiobookPlaybackService.this, oldPosition.mediaItem.mediaId, position, duration);
+                }
+            }
         });
 
         Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -102,6 +132,8 @@ public class AudiobookPlaybackService extends MediaSessionService {
 
     @Override
     public void onDestroy() {
+        main.removeCallbacks(saveTick);
+        savePosition();
         cancelWriter();
         cacheExecutor.shutdownNow();
         if (session != null) { session.release(); session = null; }
@@ -110,23 +142,85 @@ public class AudiobookPlaybackService extends MediaSessionService {
         super.onDestroy();
     }
 
-    /** The chapter playing now is written to the device in full, in the background. */
+    /** How many chapters after the one playing are written to the device ahead of time. */
+    private static final int KEEP_AHEAD = 2;
+    /** Chapters whose writing did not complete in this session; not retried in a loop. */
+    private final java.util.Set<String> keepFailed = new java.util.HashSet<>();
+
+    /**
+     * The chapter playing is read (and kept, as it is read) by the player alone: a second
+     * download of the same file would split the connection and the cache with it, and a chapter
+     * not yet on the device would start slowly. What is written ahead, in the background, is the
+     * next chapters - one at a time, the nearest first - so moving on does not wait for Drive.
+     */
     private void keepCurrentChapter() {
         if (player == null) return;
-        MediaItem item = player.getCurrentMediaItem();
-        if (item == null || item.localConfiguration == null) return;
+        MediaItem current = player.getCurrentMediaItem();
+        // The chapter now playing may be the one being written ahead: the player gets the connection.
+        if (current != null && keyOf(current) != null && keyOf(current).equals(writerKey)) cancelWriter();
+        if (writer != null) return;
+        int index = player.getCurrentMediaItemIndex();
+        for (int ahead = 1; ahead <= KEEP_AHEAD; ahead++) {
+            int next = index + ahead;
+            if (next >= player.getMediaItemCount()) return;
+            if (keep(player.getMediaItemAt(next), next)) return;
+        }
+    }
+
+    private static String keyOf(MediaItem item) {
+        if (item == null || item.localConfiguration == null) return null;
+        return item.localConfiguration.customCacheKey != null ? item.localConfiguration.customCacheKey : item.localConfiguration.uri.toString();
+    }
+
+    /** Starts writing `item` to the device; false when there is nothing to write. */
+    private boolean keep(MediaItem item, int index) {
+        String key = keyOf(item);
+        if (key == null || item.localConfiguration == null) return false;
         String uri = item.localConfiguration.uri.toString();
-        String key = item.localConfiguration.customCacheKey != null ? item.localConfiguration.customCacheKey : uri;
-        if (!uri.startsWith("http") || key.equals(writerKey) || AudiobookMedia.fullyCached(this, key)) return;
+        if (!uri.startsWith("http") || keepFailed.contains(key) || AudiobookMedia.fullyCached(this, key)) return false;
+        if (key.equals(writerKey)) return true;
         cancelWriter();
         writerKey = key;
         CacheWriter next = new CacheWriter(AudiobookMedia.dataSourceFactory(this).createDataSource(), AudiobookMedia.specFor(uri, key), null, null);
         writer = next;
         cacheExecutor.execute(() -> {
-            try { next.cache(); Log.i(TAG, "audiobook.chapter kept"); }
-            catch (Exception error) { Log.w(TAG, "audiobook.chapter keep stopped " + error.getClass().getSimpleName()); }
-            finally { if (writer == next) { writer = null; writerKey = null; } }
+            boolean kept = false, cancelled = false;
+            try { next.cache(); kept = AudiobookMedia.fullyCached(this, key); Log.i(TAG, "audiobook.chapter kept index=" + index + " complete=" + kept); }
+            catch (InterruptedIOException error) { cancelled = true; }
+            catch (Exception error) { Log.w(TAG, "audiobook.chapter keep stopped index=" + index + " " + describe(error)); }
+            final boolean done = kept, stopped = cancelled;
+            // The player belongs to the main thread: the next chapter is chosen there.
+            main.post(() -> {
+                if (writer != next) return;
+                writer = null; writerKey = null;
+                if (!done && !stopped) keepFailed.add(key);
+                if (!stopped) keepCurrentChapter();
+            });
         });
+        return true;
+    }
+
+    private void savePosition() {
+        if (player == null) return;
+        MediaItem item = player.getCurrentMediaItem();
+        if (item == null || player.getPlaybackState() == Player.STATE_IDLE) return;
+        long duration = player.getDuration();
+        AudiobookMedia.savePosition(this, item.mediaId, player.getCurrentPosition(), duration == C.TIME_UNSET ? 0 : duration);
+    }
+
+    /** What failed, for the log: the error code and, for Drive, the HTTP status (never a header or URL). */
+    private void logError(PlaybackException error) {
+        int index = player == null ? -1 : player.getCurrentMediaItemIndex();
+        Log.w(TAG, "audiobook.error index=" + index + " code=" + error.getErrorCodeName() + " " + describe(error));
+    }
+
+    private static String describe(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof HttpDataSource.InvalidResponseCodeException) return "http=" + ((HttpDataSource.InvalidResponseCodeException) cause).responseCode;
+            if (cause instanceof HttpDataSource.HttpDataSourceException) return "network=" + cause.getClass().getSimpleName();
+        }
+        Throwable root = error; while (root.getCause() != null) root = root.getCause();
+        return "cause=" + root.getClass().getSimpleName();
     }
 
     private void cancelWriter() {
@@ -167,7 +261,7 @@ public class AudiobookPlaybackService extends MediaSessionService {
                     case COMMAND_CLOSE:
                         // Close from the shade: the chapter stops and the notification goes away.
                         // The position is kept by the app, which hears that playback stopped.
-                        player.pause(); player.stop(); cancelWriter();
+                        player.pause(); savePosition(); player.stop(); cancelWriter();
                         break;
                     default: return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED));
                 }
@@ -186,9 +280,9 @@ public class AudiobookPlaybackService extends MediaSessionService {
                                                               @NonNull ImmutableList<CommandButton> customLayout, boolean showPauseButton) {
             return ImmutableList.of(
                 customButton(COMMAND_REWIND),
-                playerButton(Player.COMMAND_SEEK_TO_PREVIOUS, R.drawable.ic_lumeo_audio_previous, "Capítulo anterior", 0),
-                playerButton(Player.COMMAND_PLAY_PAUSE, showPauseButton ? R.drawable.ic_lumeo_audio_pause : R.drawable.ic_lumeo_audio_play, showPauseButton ? "Pausar" : "Tocar", 1),
-                playerButton(Player.COMMAND_SEEK_TO_NEXT, R.drawable.ic_lumeo_audio_next, "Próximo capítulo", 2),
+                playerButton(Player.COMMAND_SEEK_TO_PREVIOUS, R.drawable.ic_lumeo_audio_previous, getString(R.string.audiobook_previous), 0),
+                playerButton(Player.COMMAND_PLAY_PAUSE, showPauseButton ? R.drawable.ic_lumeo_audio_pause : R.drawable.ic_lumeo_audio_play, getString(showPauseButton ? R.string.audiobook_pause : R.string.audiobook_play), 1),
+                playerButton(Player.COMMAND_SEEK_TO_NEXT, R.drawable.ic_lumeo_audio_next, getString(R.string.audiobook_next), 2),
                 customButton(COMMAND_FORWARD),
                 customButton(COMMAND_CLOSE));
         }

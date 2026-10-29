@@ -1,6 +1,8 @@
 import type { RouteName } from "../core/Router";
 import type { NavigationItem } from "../navigation/NavigationItem";
-import { I18nManager } from "../i18n/I18nManager";
+import { I18nManager, type TranslationKey } from "../i18n/I18nManager";
+
+const tr = (key: TranslationKey, parameters?: Readonly<Record<string, string | number>>): string => I18nManager.shared.t(key, parameters);
 
 export interface DrawerAccount { name?: string; email?: string; avatarUrl?: string; }
 
@@ -50,7 +52,7 @@ export class MobileNavigationDrawer {
     if (this.items.some(item => item.action === "logout")) {
       const logout = document.createElement("button"); logout.type = "button"; logout.className = "drawer-logout";
       const icon = document.createElement("span"); icon.className = "drawer-link__icon"; icon.textContent = "↗"; icon.setAttribute("aria-hidden", "true");
-      logout.append(icon, document.createTextNode(this.account ? "Sair da conta" : this.i18n.t("ui.navigation.logout")));
+      logout.append(icon, document.createTextNode(this.account ? tr("drawer.signOut") : this.i18n.t("ui.navigation.logout")));
       logout.addEventListener("click", () => { this.close(false); this.onLogout(); });
       footer.append(logout);
     }
@@ -96,7 +98,7 @@ export class MobileNavigationDrawer {
   private addDriveLinkButton(): HTMLButtonElement {
     const button = document.createElement("button"); button.type = "button"; button.className = "drawer-link drawer-link--drive";
     const icon = document.createElement("span"); icon.className = "drawer-link__icon"; icon.textContent = "+"; icon.setAttribute("aria-hidden", "true");
-    button.append(icon, document.createTextNode("Adicionar link"));
+    button.append(icon, document.createTextNode(tr("drawer.addLink")));
     button.addEventListener("click", () => { this.close(false); this.onAddDriveLink?.(); }); return button;
   }
 }

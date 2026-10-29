@@ -29,6 +29,8 @@ import com.google.common.util.concurrent.ListenableFuture;
 
 import org.json.JSONObject;
 
+import android.util.Base64;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -51,6 +53,8 @@ public class NativeAudiobookPlugin extends Plugin {
     private ListenableFuture<MediaController> connecting;
     private MediaController controller;
     private final List<Consumer<MediaController>> waiting = new ArrayList<>();
+    /** The chapter whose embedded cover was last sent: a cover is sent once, not every second. */
+    private String artworkSentFor;
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (controller == null) return;
@@ -153,8 +157,31 @@ public class NativeAudiobookPlugin extends Plugin {
         withController(player -> { player.setPlaybackSpeed(speed); call.resolve(state(player)); });
     }
 
+    /** Where the player left each chapter (see AudiobookMedia.savePosition). */
     @PluginMethod
-    public void getState(PluginCall call) { withController(player -> call.resolve(state(player))); }
+    public void savedPositions(PluginCall call) {
+        JSObject items = new JSObject();
+        for (Map.Entry<String, String> entry : AudiobookMedia.savedPositions(getContext()).entrySet()) {
+            String[] parts = entry.getValue().split(",");
+            if (parts.length != 3) continue;
+            try {
+                JSObject value = new JSObject();
+                value.put("positionMs", Long.parseLong(parts[0])); value.put("durationMs", Long.parseLong(parts[1])); value.put("at", Long.parseLong(parts[2]));
+                items.put(entry.getKey(), value);
+            } catch (NumberFormatException ignored) { /* a damaged entry is skipped */ }
+        }
+        JSObject result = new JSObject(); result.put("items", items); call.resolve(result);
+    }
+
+    @PluginMethod
+    public void getState(PluginCall call) {
+        withController(player -> {
+            JSObject value = state(player);
+            String artwork = artwork(player.getMediaMetadata());
+            if (artwork != null) value.put("artwork", artwork);
+            call.resolve(value);
+        });
+    }
 
     private void connect() {
         if (controller != null || connecting != null) return;
@@ -193,7 +220,21 @@ public class NativeAudiobookPlugin extends Plugin {
 
     private void emit() {
         if (controller == null) return;
-        notifyListeners("state", state(controller));
+        JSObject value = state(controller);
+        MediaItem item = controller.getCurrentMediaItem();
+        if (item != null && !item.mediaId.equals(artworkSentFor)) {
+            String artwork = artwork(controller.getMediaMetadata());
+            if (artwork != null) { value.put("artwork", artwork); artworkSentFor = item.mediaId; }
+        }
+        notifyListeners("state", value);
+    }
+
+    /** The cover inside the audio file (ID3 picture), as a data URL, when it has one. */
+    private static String artwork(MediaMetadata metadata) {
+        byte[] bytes = metadata.artworkData;
+        if (bytes == null || bytes.length < 8 || bytes.length > 2_000_000) return null;
+        String type = (bytes[0] & 0xff) == 0x89 && bytes[1] == 'P' ? "image/png" : (bytes[0] & 0xff) == 0xff && (bytes[1] & 0xff) == 0xd8 ? "image/jpeg" : null;
+        return type == null ? null : "data:" + type + ";base64," + Base64.encodeToString(bytes, Base64.NO_WRAP);
     }
 
     private JSObject state(Player player) {

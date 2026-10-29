@@ -8,4 +8,8 @@
     <string name="audiobook_rewind">Voltar 15 segundos</string>
     <string name="audiobook_forward">Avançar 15 segundos</string>
     <string name="audiobook_close">Fechar o player</string>
+    <string name="audiobook_previous">Capítulo anterior</string>
+    <string name="audiobook_next">Próximo capítulo</string>
+    <string name="audiobook_play">Tocar</string>
+    <string name="audiobook_pause">Pausar</string>
 </resources>

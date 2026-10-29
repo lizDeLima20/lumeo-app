@@ -62,6 +62,8 @@ import { AudiobooksView } from "../views/AudiobooksView";
 import { LibraryView } from "../views/LibraryView";
 import { LoginView } from "../views/LoginView";
 import { AccountGateView } from "../views/AccountGateView";
+import { LanguageChoiceView } from "../views/LanguageChoiceView";
+import { driveShelfPath, pendingDriveShelfMoves, shelfForDriveFolder } from "../services/DriveShelves";
 import { FirebaseAccount, type FirebaseAccountUser } from "../services/FirebaseAccount";
 import { OnboardingView } from "../views/OnboardingView";
 import { ReaderView } from "../views/ReaderView";
@@ -88,7 +90,7 @@ import { DriveCollectionService } from "../services/DriveCollectionService";
 import { CollectionImportService } from "../services/CollectionImportService";
 import { ComicDetailsView } from "../views/ComicDetailsView";
 import type { DriveFolderEntry, DriveFolderListing } from "../services/DriveCollectionService";
-import { PersonalDriveImporter } from "../services/PersonalDriveImporter";
+import { PersonalDriveImporter, copyBook } from "../services/PersonalDriveImporter";
 import { GoogleDriveLibraryService } from "../external/GoogleDriveLibraryService";
 import { GoogleDriveLibraryRepository } from "../external/GoogleDriveLibraryRepository";
 import { PersonalDriveLibraryView } from "../views/PersonalDriveLibraryView";
@@ -158,6 +160,8 @@ export class App {
   public async start(beforeSignIn: () => Promise<void> = async () => undefined): Promise<void> {
     await I18nManager.shared.initialize();
     await this.restoreTheme();
+    // First use: the language is chosen before anything else, and asked only this once.
+    if (!(await I18nManager.shared.hasStoredLocale())) await this.chooseLanguage(beforeSignIn);
     this.pwaInstall.bind();
     // On Android the library opens with a Lumeo account (Firebase, signed in with Google).
     // The account owns the library that is already here: its id stays "personal", so books,
@@ -168,12 +172,19 @@ export class App {
       displayName: account?.displayName ?? undefined, avatarUrl: account?.photoUrl ?? undefined };
     this.state.deviceStatus = "authorized"; this.state.licenseStatus = "active";
     this.configureLocalLibrary("personal"); await this.hydrateLibrary(false);
+    // Drive downloads from before shelves followed folders go to their folder's shelf (local only).
+    await this.organizeDriveShelves().catch(error => console.warn(JSON.stringify({ event: "DRIVE_SHELVES_ORGANIZE_FAILED", reason: error instanceof Error ? error.message : "unknown" })));
     this.state.authStatus = "LOCAL_LIBRARY_READY"; this.state.onboardingCompleted = true; this.state.notify();
     this.router.start("library");
     void this.premium.start().then(() => this.ads.start()).then(() => this.ads.routeChanged(this.router.currentRoute))
       .catch(error => console.warn(JSON.stringify({ event: "PREMIUM_START_FAILED", reason: error instanceof Error ? error.message : "unknown" })));
     this.comicPreparation = new ComicPreparationQueue(() => this.books.getAll(), id => this.localFileStore().get(id), () => this.router.currentRoute === "reader");
     void this.comicPreparation.start();
+  }
+
+  private async chooseLanguage(beforeChoice: () => Promise<void>): Promise<void> {
+    await beforeChoice();
+    await new Promise<void>(resolve => { this.outlet.replaceChildren(new LanguageChoiceView(() => { this.outlet.replaceChildren(); resolve(); }).render()); });
   }
 
   /** The signed-in account, or the sign-in screen until there is one. */
@@ -201,7 +212,8 @@ export class App {
       onAdd: () => this.router.navigate("explore", { addLink: "1" }),
     }, () => this.router.navigate("home")));
     this.router.register("library", () => new LibraryView(this.state,
-      (genreId) => this.router.navigate("genre", { id: genreId }), (bookId) => this.openLibraryBook(bookId), (bookId) => void this.deleteBook(bookId, false)));
+      (genreId) => this.router.navigate("genre", { id: genreId }), (bookId) => this.openLibraryBook(bookId), (bookId) => void this.deleteBook(bookId, false),
+      (genreId, name) => this.renameGenre(genreId, name)));
     this.router.register("explore", (params) => {
       if (this.personalAndroid) {
         const drive = new GoogleDriveLibraryService();
@@ -485,6 +497,37 @@ export class App {
     this.state.library.replaceBooks(this.state.books.map((item) => item.id === book.id ? book : item));
     if (!this.auth.isLocalLibraryMode) void this.persistRemoteBook(book).catch(() => undefined);
     this.state.notify(); this.router.navigate("book", { id: book.id }); this.showToast("Livro atualizado.");
+  }
+
+  /** A shelf under a new name. Its id - and so its books and its Drive folder link - stay. */
+  private async renameGenre(genreId: string, name: string): Promise<void> {
+    const genre = this.state.genres.find(item => item.id === genreId);
+    if (!genre) throw new Error(I18nManager.shared.t("shelf.renameFailed"));
+    if (this.state.genres.some(item => item.id !== genreId && Genre.sameName(item.name, name))) throw new Error(I18nManager.shared.t("shelf.renameTaken"));
+    await this.genres.save(genre.renamed(name));
+    this.state.library.replaceGenres(this.state.genres.map(item => item.id === genreId ? genre.renamed(name) : item)); this.state.notify();
+    // The library is drawn from the genres when it renders: drawn again, the shelf shows its new name.
+    if (this.router.currentRoute === "library" || this.router.currentRoute === "genre") this.router.refresh();
+    const preferences = this.preferences.fromState(this.state.onboardingCompleted, this.state.settings.theme, this.state.genres);
+    await this.preferences.save(preferences);
+    if (!this.auth.isLocalLibraryMode) void this.persistPreferences(preferences).catch(() => undefined);
+  }
+
+  /** Each downloaded Drive file on its folder's shelf (see DriveShelves): only books still on
+   *  the shelf older versions gave the whole link move; files and reading positions stay. */
+  private async organizeDriveShelves(): Promise<void> {
+    const drive = new GoogleDriveLibraryRepository(new ExternalLibraryStorage(this.database), "personal");
+    const moves = pendingDriveShelfMoves(this.state.books, this.state.genres, await drive.all(), await drive.entries());
+    if (!moves.length) return;
+    const moved = new Map<string, Book>();
+    for (const { book, target } of moves) {
+      const genre = await shelfForDriveFolder(this.genres, target, [...this.state.books.map(item => moved.get(item.id) ?? item)]);
+      const next = copyBook(book, { genreId: genre.id, collectionPath: book.collectionPath || driveShelfPath(target) });
+      await this.books.save(next); moved.set(next.id, next);
+    }
+    this.state.library.replaceGenres(await this.genres.getAll());
+    this.state.library.replaceBooks(this.state.books.map(item => moved.get(item.id) ?? item));
+    console.info(JSON.stringify({ event: "DRIVE_SHELVES_ORGANIZED", books: moved.size }));
   }
 
   private syncBook(book: Book): void {

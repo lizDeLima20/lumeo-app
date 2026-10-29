@@ -4,6 +4,7 @@ import { it } from "node:test";
 
 const source = (path: string) => readFileSync(path, "utf8");
 
+const screensCopy = readFileSync("src/i18n/locales/screens.ts", "utf8");
 it("usa uma única rota de audiobooks no menu e no rodapé, mantendo Ajustes no menu", () => {
   const bottom = source("src/views/MobileBottomNavigation.ts");
   const drawerItems = source("src/navigation/NavigationItem.ts");
@@ -16,10 +17,11 @@ it("usa uma única rota de audiobooks no menu e no rodapé, mantendo Ajustes no 
 
 it("a tela de audiobooks usa o player local e mantém o estado vazio honesto", () => {
   const view = source("src/views/AudiobooksView.ts");
-  assert.match(view, /Sua biblioteca de audiolivros está vazia/);
+  // Copy lives in the translation catalogue; the view uses its keys.
+  assert.match(view, /tr\("audio\.emptyTitle"\)/); assert.match(screensCopy, /"audio\.emptyTitle": "Sua biblioteca de audiolivros está vazia"/);
   assert.match(view, /AudiobookPlayer/);
-  assert.match(view, /Só os capítulos que você reproduzir serão baixados/);
-  assert.match(view, /Adicionar pasta de audiolivros/);
+  assert.match(screensCopy, /Só os capítulos que você reproduzir serão baixados/);
+  assert.match(view, /tr\("audio\.addFolder"\)/); assert.match(screensCopy, /"audio\.addFolder": "Adicionar pasta de audiolivros"/);
 });
 
 it("o player fechado respeita hidden e não deixa backdrop interceptar a biblioteca", () => {
@@ -34,7 +36,7 @@ it("mantém player dentro da viewport e usa uma entrada de histórico para Volta
   const styles = source("src/styles/home.css");
   assert.match(view, /window\.history\.pushState/);
   assert.match(view, /window\.history\.back\(\)/);
-  assert.match(view, /Aguarde o download/);
+  assert.match(view, /tr\("audio\.waitDownload"/); assert.match(screensCopy, /"audio\.waitDownload": "Aguarde o download/);
   assert.match(styles, /\.audiobook-full-player \{ position: fixed; inset: 0; width: 100dvw;/);
   assert.match(styles, /\.audiobook-full-player__panel \{ width: min\(100dvw, 36rem\)/);
   assert.match(styles, /\.audiobook-miniplayer \{ position: fixed;/);
@@ -47,7 +49,10 @@ it("mantém o disco contínuo no DOM e coordena capa, agulha e reprodução", ()
   assert.match(view, /audiobook-turntable__note", "♫"/);
   assert.match(view, /audiobook-turntable__hole/);
   assert.match(view, /audiobook-turntable__arm/);
-  assert.match(view, /visualChapterId !== active\.id/);
+  // The record is rebuilt only for a new chapter, or once when that chapter's cover becomes
+  // known (the cover inside the audio arrives after playback starts).
+  assert.match(view, /const visualKey = `\$\{active\.id\}\|\$\{art\.length\}:\$\{art\.slice\(-48\)\}`;/);
+  assert.match(view, /visualChapterId !== visualKey/);
   assert.match(view, /audiobook-turntable__cover/);
   assert.match(styles, /\.audiobook-main-player__visual \.audiobook-turntable__record \{ animation:audiobook-disc-spin[^}]*animation-play-state:paused/);
   assert.match(styles, /\.audiobook-main-player__visual\.is-playing \.audiobook-turntable__record \{ animation-play-state:running/);
@@ -75,9 +80,12 @@ it("remove o cabeçalho duplicado e mantém os controles completos abaixo do dis
   assert.doesNotMatch(view, /const badge =/);
   assert.doesNotMatch(view, /section\.append\(back, badge/);
   assert.match(view, /audiobook-main-player__timeline/);
-  assert.match(view, /audiobook-main-player__secondary/);
-  assert.match(view, /Retroceder 15 segundos/);
-  assert.match(view, /Avançar 15 segundos/);
+  // The secondary row became part of a single row, as in the player design: 15 · ⏮ · ▶ · ⏭ · 15,
+  // with the speed between the elapsed and total times.
+  assert.match(view, /controls\.append\(rewind, previous, toggle, next, forward\)/);
+  assert.match(view, /times\.append\(elapsed, speed, total\)/);
+  assert.match(view, /tr\("audio\.rewind"\)/); assert.match(screensCopy, /"audio\.rewind": "Retroceder 15 segundos"/);
+  assert.match(view, /tr\("audio\.forward"\)/); assert.match(screensCopy, /"audio\.forward": "Avançar 15 segundos"/);
 });
 
 it("aguarda a agulha antes de iniciar o áudio e para durante download", () => {

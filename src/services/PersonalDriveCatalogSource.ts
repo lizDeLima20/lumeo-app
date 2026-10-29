@@ -94,7 +94,7 @@ export async function readDriveCatalogCategory(api: DriveCatalogApi, category: D
     entries.push({ sourceId, fileId: book.file.id, name: book.file.name, mimeType: book.file.mimeType, size: book.file.size,
       modifiedTime: book.file.modifiedTime, resourceKey: book.file.resourceKey, genre, contentType, collectionPath: folderPath.map(step => step.name), parentFolderId, folderPath,
       title: book.title, author: book.author, synopsis: book.synopsis, coverUrl: book.coverUrl || undefined,
-      coverDriveFileId: book.coverDriveFileId, thumbnailUrl: book.coverUrl });
+      coverDriveFileId: book.coverDriveFileId, thumbnailUrl: book.coverUrl, fromCatalog: true });
   }
   console.info(`[DriveBooks] folderName=${category.name} catalogFound=true catalogFileId=${category.catalog.id} catalogRecords=${rows.length} booksInFolder=${bookFiles.length} booksResolved=${stats.booksResolved} booksFailed=${stats.booksFailed} synopses=${stats.synopses}`);
   console.info(`[DriveCovers] folderName=${category.name} coversInFolder=${coverFiles.length} expected=${stats.coversExpected} resolved=${stats.coversResolved} failed=${stats.coversFailed}`);
