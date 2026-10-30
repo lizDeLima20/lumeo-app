@@ -293,13 +293,14 @@
 .premium-view { display: grid; gap: 1rem; padding-bottom: 2rem; }
 .premium-view__header { display: grid; gap: .35rem; }
 .premium-view__status { min-height: 1.2rem; margin: 0; color: var(--color-muted); font-weight: 700; }
-.premium-view__status.is-premium { color: #e8c27c; }
+.premium-view__status.is-premium { color: var(--color-primary); }
+.premium-view__back { justify-self: start; }
 .premium-view__plans { display: grid; gap: .8rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }
 .premium-plan { display: grid; align-content: start; gap: .5rem; min-width: 0; padding: 1rem; border: 1px solid var(--color-border); border-radius: 1rem; background: var(--color-surface); }
-.premium-plan--annual, .premium-plan--lifetime { border-color: rgba(232, 194, 124, .45); }
+.premium-plan--annual { border-color: rgba(232, 194, 124, .45); }
 .premium-plan__name { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
 .premium-plan__text { margin: 0; color: var(--color-muted); font-size: .88rem; line-height: 1.45; overflow-wrap: anywhere; }
-.premium-plan__price { margin: .1rem 0 0; color: #e8c27c; font-size: 1.15rem; font-weight: 850; }
+.premium-plan__price { margin: .1rem 0 0; color: var(--color-primary); font-size: 1.15rem; font-weight: 850; }
 .premium-plan__current { margin: 0; color: var(--color-muted); font-size: .8rem; font-weight: 750; }
 .premium-plan__buy { width: 100%; margin-top: .3rem; }
 .premium-view__note { min-height: 1.2rem; margin: 0; color: var(--color-muted); font-size: .88rem; overflow-wrap: anywhere; }

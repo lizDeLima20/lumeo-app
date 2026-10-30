@@ -1,9 +1,9 @@
-import { MONETIZATION, type PremiumPlan } from "./MonetizationConfig";
+import { MONETIZATION } from "./MonetizationConfig";
 import { LumeoBilling, type PlayProduct, type ServerEntitlement } from "./NativeMonetization";
 
 export interface PremiumState { status: "unknown" | "free" | "premium"; source: string | null; expiresAt: string | null; offline: boolean; }
-export interface PlanOffer { plan: PremiumPlan; productId: string; offerToken: string; price: string; }
-type Billing = Pick<typeof LumeoBilling.plugin, "products" | "purchase" | "restore" | "entitlement" | "cachedEntitlement" | "manageSubscriptions">;
+export interface PlanOffer { productId: string; offerToken: string; price: string; currencyCode: string; }
+type Billing = Pick<typeof LumeoBilling.plugin, "products" | "purchase" | "restore" | "entitlement" | "cachedEntitlement" | "manageSubscriptions" | "addListener">;
 
 /**
  * Whether this account has Lumeo Premium. The answer is the server's (Cloud Functions reading
@@ -23,6 +23,8 @@ export class PremiumManager {
   /** Last confirmed state at once, then the server's. */
   public async start(): Promise<void> {
     if (!this.billing) { this.set({ premium: false }); return; }
+    // A pending payment can be approved with the app open: the server's answer arrives by itself.
+    void Promise.resolve(this.billing.addListener?.("premium", value => this.set(value))).catch(() => undefined);
     this.set(await this.billing.cachedEntitlement().catch(() => ({ premium: false })), true);
     await this.refresh();
   }
@@ -32,13 +34,11 @@ export class PremiumManager {
     return this.state;
   }
 
-  /** The plans on sale (MONETIZATION.visiblePlans) with Play's prices for the buyer's country;
-   *  empty when Play has none (not installed from Play). */
-  public async offers(): Promise<PlanOffer[]> {
-    if (!this.billing) return [];
-    const lifetime = MONETIZATION.visiblePlans.includes("lifetime") ? [MONETIZATION.lifetimeId] : [];
-    const { products } = await this.billing.products({ subscriptions: [MONETIZATION.subscriptionId], lifetime });
-    return planOffers(products);
+  /** The annual plan as Google Play offers it to this account; null when it has no valid one. */
+  public async annualOffer(): Promise<PlanOffer | null> {
+    if (!this.billing) return null;
+    const { products } = await this.billing.products();
+    return annualOffer(products);
   }
   public async purchase(offer: PlanOffer): Promise<ServerEntitlement> {
     if (!this.billing) throw new Error("BILLING_UNAVAILABLE");
@@ -63,16 +63,14 @@ export class PremiumManager {
   }
 }
 
-/** Play's products as the plans the Premium screen offers (`visible`): each base plan at its
- *  regular price (no introductory phase), and the lifetime product's offer. */
-export function planOffers(products: readonly PlayProduct[], visible: readonly PremiumPlan[] = MONETIZATION.visiblePlans): PlanOffer[] {
-  const out: PlanOffer[] = [];
-  const subscription = products.find(product => product.productId === MONETIZATION.subscriptionId);
-  for (const plan of (["monthly", "annual"] as const).filter(value => visible.includes(value))) {
-    const base = subscription?.offers.find(offer => offer.basePlanId === MONETIZATION.basePlans[plan] && !offer.offerId);
-    if (base) out.push({ plan, productId: MONETIZATION.subscriptionId, offerToken: base.offerToken, price: base.price });
-  }
-  const lifetime = visible.includes("lifetime") ? products.find(product => product.productId === MONETIZATION.lifetimeId)?.offers[0] : undefined;
-  if (lifetime) out.push({ plan: "lifetime", productId: MONETIZATION.lifetimeId, offerToken: lifetime.offerToken, price: lifetime.price });
-  return out;
+/**
+ * The one offer new purchases may use: lumeo_premium, base plan annual, one phase of one year that
+ * renews automatically. Monthly, prepaid, introductory or unknown offers are never sold. The price
+ * is Google Play's own text, shown as it comes; without a valid offer there is nothing to show.
+ */
+export function annualOffer(products: readonly PlayProduct[]): PlanOffer | null {
+  const product = products.find(item => item.productId === MONETIZATION.subscriptionId && item.kind === "subscription");
+  const offer = product?.offers.find(item => item.basePlanId === MONETIZATION.annualBasePlan && !item.offerId && item.phases === 1
+    && item.period === MONETIZATION.annualPeriod && item.recurrenceMode === MONETIZATION.recurringMode && Boolean(item.offerToken && item.price?.trim() && item.currencyCode?.trim()));
+  return offer ? { productId: MONETIZATION.subscriptionId, offerToken: offer.offerToken, price: offer.price, currencyCode: offer.currencyCode! } : null;
 }

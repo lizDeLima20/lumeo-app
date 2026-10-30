@@ -55,7 +55,7 @@ export class PersonalDriveLibraryView extends BaseView {
       button.type = "button"; button.setAttribute("aria-label", comic ? tr("drive.exploreComics") : tr("drive.exploreBooks"));
       const shelf = this.createElement("span", "personal-drive-library__choice-covers");
       const locale = I18nManager.shared.locale;
-      const comicShelf = locale === "en-US" ? ["COMICS", "MARVEL", "DC", "MANGA", "MÔNICA", "DRAGON BALL"] : locale === "es" ? ["CÓMIC", "MARVEL", "DC", "MANGA", "MÔNICA", "DRAGON BALL"] : ["HQ", "MARVEL", "DC", "MANGÁ", "MÔNICA", "DRAGON BALL"];
+      const comicShelf = locale === "en-US" ? ["COMICS", "MARVEL", "DC", "MANGA", "MÔNICA", "DRAGON BALL"] : locale === "es" ? ["CÓMIC", "MARVEL", "DC", "MANGA", "MÔNICA", "DRAGON BALL"] : locale === "pt-PT" ? ["BD", "MARVEL", "DC", "MANGA", "MÓNICA", "DRAGON BALL"] : ["HQ", "MARVEL", "DC", "MANGÁ", "MÔNICA", "DRAGON BALL"];
       const bookShelf = locale === "en-US" ? ["DEVELOPMENT", "HISTORY", "SCIENCE", "FICTION", "PSYCHOLOGY", "BUSINESS"] : locale === "es" ? ["DESARROLLO", "HISTORIA", "CIENCIA", "FICCIÓN", "PSICOLOGÍA", "NEGOCIOS"] : ["DESENVOLVIMENTO", "HISTÓRIA", "CIÊNCIA", "FICÇÃO", "PSICOLOGIA", "NEGÓCIOS"];
       (comic ? comicShelf : bookShelf).forEach((label, index) => {
         const cover = this.createElement("span", `personal-drive-library__choice-cover personal-drive-library__choice-cover--${index + 1}`, label); cover.setAttribute("aria-hidden", "true"); shelf.append(cover);

@@ -36,15 +36,15 @@ describe("escolha de idioma no primeiro uso", () => {
     assert.equal(manager.locale, "pt-BR");
   });
 
-  it("cada idioma aparece escrito na própria língua, na ordem English (USA), Português (Brasil), Español", () => {
-    assert.deepEqual(create().options().map(option => option.label), ["English (USA)", "Português (Brasil)", "Español"]);
-    assert.deepEqual(create().options().map(option => option.value), ["en-US", "pt-BR", "es"]);
+  it("cada idioma aparece escrito na própria língua, com Portugal logo após o Brasil", () => {
+    assert.deepEqual(create().options().map(option => option.label), ["English (USA)", "Português (Brasil)", "Português (Portugal)", "Español"]);
+    assert.deepEqual(create().options().map(option => option.value), ["en-US", "pt-BR", "pt-PT", "es"]);
   });
 
   it("a ordem da lista não muda o idioma de ninguém: o do aparelho e o já escolhido continuam valendo", async () => {
     assert.equal(await create().initialize("pt-BR"), "pt-BR");
     assert.equal(await create().initialize(["es-MX", "en-US"]), "es");
-    assert.equal(await create().initialize("fr-FR"), "pt-BR", "idioma sem tradução continua caindo no padrão de antes");
+    assert.equal(await create().initialize("fr-FR"), "en-US", "sem nenhum idioma suportado, sugere inglês");
     const storage = new MemoryStorage(); await create(storage).setLocale("pt-BR");
     assert.equal(await create(storage).initialize("en-US"), "pt-BR");
   });

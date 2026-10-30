@@ -2,17 +2,22 @@ import { StorageService, type StorageAdapter } from "../services/StorageService"
 import { EN_US } from "./locales/en-US";
 import { ES } from "./locales/es";
 import { PT_BR, type TranslationCatalog, type TranslationKey } from "./locales/pt-BR";
+import { PT_PT } from "./locales/pt-PT";
+import { localizeResidualTree, observeResidualCopy, residualCopy } from "./ResidualCopy";
 import { localizeLegacyInterface } from "./InterfaceLocalizer";
 
 export { type TranslationKey } from "./locales/pt-BR";
 
-export const SUPPORTED_LOCALES = ["pt-BR", "en-US", "es"] as const;
+export const SUPPORTED_LOCALES = ["pt-BR", "pt-PT", "en-US", "es"] as const;
 export type SupportedLocale = typeof SUPPORTED_LOCALES[number];
 export type TranslationParameters = Readonly<Record<string, string | number>>;
 export const DEFAULT_LOCALE: SupportedLocale = "pt-BR";
+/** Suggested when none of the device's languages is supported. DEFAULT_LOCALE stays the base catalogue. */
+export const FALLBACK_LOCALE: SupportedLocale = "en-US";
 
 const LOCALE_CATALOGS: Readonly<Record<SupportedLocale, TranslationCatalog>> = {
   "pt-BR": PT_BR,
+  "pt-PT": PT_PT,
   "en-US": EN_US,
   es: ES,
 };
@@ -46,7 +51,7 @@ export class LocaleRepository {
 
 /** Presentation formatting is centralized here; persisted values remain stable. */
 export class LocaleFormatter {
-  private readonly names: Readonly<Record<SupportedLocale, string>> = { "pt-BR": "Português (Brasil)", "en-US": "English (USA)", es: "Español" };
+  private readonly names: Readonly<Record<SupportedLocale, string>> = { "pt-BR": "Português (Brasil)", "pt-PT": "Português (Portugal)", "en-US": "English (USA)", es: "Español" };
   public name(locale: SupportedLocale): string { return this.names[locale]; }
   public date(value: Date | string | number, locale: SupportedLocale, options?: Intl.DateTimeFormatOptions): string { return new Intl.DateTimeFormat(locale, options).format(new Date(value)); }
   public number(value: number, locale: SupportedLocale, options?: Intl.NumberFormatOptions): string { return new Intl.NumberFormat(locale, options).format(value); }
@@ -83,14 +88,13 @@ export class I18nManager {
   public detect(languages?: string | readonly string[]): SupportedLocale {
     const candidates = typeof languages === "string" ? [languages] : languages ?? [];
     for (const candidate of candidates) {
-      const normalized = candidate.trim();
-      if (this.isSupported(normalized)) return normalized;
-      const base = normalized.toLowerCase().split("-")[0];
-      if (base === "pt") return "pt-BR";
+      const [base, ...rest] = candidate.trim().replace(/_/g, "-").toLowerCase().split("-");
+      // Only Portugal is European Portuguese; every other Portuguese stays with pt-BR.
+      if (base === "pt") return rest.includes("pt") ? "pt-PT" : "pt-BR";
       if (base === "en") return "en-US";
       if (base === "es") return "es";
     }
-    return DEFAULT_LOCALE;
+    return FALLBACK_LOCALE;
   }
   public t(key: TranslationKey, parameters?: TranslationParameters): string {
     const value = this.dictionary.translate(this.current, key);
@@ -98,7 +102,12 @@ export class I18nManager {
     return this.interpolate(value, parameters);
   }
   /** Applies the reviewed compatibility catalogue to legacy DOM markup only. */
-  public localizeTree(root: HTMLElement): void { localizeLegacyInterface(root, (key, parameters) => this.t(key, parameters)); }
+  public localizeTree(root: HTMLElement): void {
+    localizeLegacyInterface(root, (key, parameters) => this.t(key, parameters));
+    localizeResidualTree(root, this.current);
+  }
+  /** A message written directly in the code (a thrown error), in the interface's language. */
+  public message(text: string): string { return residualCopy(text, this.current); }
   /** The text in a given language, without switching the app to it (a preview while choosing). */
   public tIn(locale: SupportedLocale, key: TranslationKey, parameters?: TranslationParameters): string {
     const value = this.dictionary.translate(locale, key);
@@ -117,7 +126,7 @@ export class I18nManager {
   }
   /** The languages as the app lists them (first-use choice, Settings). Only the order shown: the
    *  default and the device-language detection do not depend on it. */
-  public static readonly DISPLAY_ORDER: readonly SupportedLocale[] = ["en-US", "pt-BR", "es"];
+  public static readonly DISPLAY_ORDER: readonly SupportedLocale[] = ["en-US", "pt-BR", "pt-PT", "es"];
   public options(): { value: SupportedLocale; label: string }[] { return I18nManager.DISPLAY_ORDER.map(value => ({ value, label: this.formatter.name(value) })); }
   public async setLocale(locale: SupportedLocale): Promise<void> {
     if (!this.isSupported(locale)) return;
@@ -129,7 +138,11 @@ export class I18nManager {
   public isSupported(value: unknown): value is SupportedLocale { return typeof value === "string" && (SUPPORTED_LOCALES as readonly string[]).includes(value); }
   private browserLanguages(): readonly string[] { return typeof navigator === "undefined" ? [] : navigator.languages?.length ? navigator.languages : [navigator.language]; }
   private interpolate(template: string, parameters: TranslationParameters = {}): string { return template.replace(/\{([\w.-]+)\}/g, (placeholder, name: string) => String(parameters[name] ?? placeholder)); }
-  private applyDocumentLanguage(): void { if (typeof document !== "undefined") document.documentElement.lang = this.current; }
+  private applyDocumentLanguage(): void {
+    if (typeof document === "undefined") return;
+    document.documentElement.lang = this.current;
+    observeResidualCopy(this.current);
+  }
   private logLocaleChanged(from: SupportedLocale, to: SupportedLocale): void { if (this.isDevelopment()) console.info("I18N_LOCALE_CHANGED", { from, to }); }
   private logMissingKey(key: string): void { if (!this.isDevelopment() || this.missingKeys.has(key)) return; this.missingKeys.add(key); console.warn("I18N_MISSING_KEY", { key }); }
   private isDevelopment(): boolean { return Boolean((import.meta as ImportMeta & { env?: { DEV?: boolean } }).env?.DEV); }

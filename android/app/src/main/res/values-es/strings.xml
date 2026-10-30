@@ -9,4 +9,9 @@
     <string name="audiobook_next">Capítulo siguiente</string>
     <string name="audiobook_play">Reproducir</string>
     <string name="audiobook_pause">Pausar</string>
+    <string name="reminder_channel_name">Recordatorio de lectura</string>
+    <string name="reminder_channel_description">Recordatorios diarios de lectura de Lumeo</string>
+    <string name="reminder_title">Hora de leer</string>
+    <string name="reminder_text">¿Qué tal si continúas tu lectura?</string>
+    <string name="reminder_text_book">Continuar “%1$s”</string>
 </resources>

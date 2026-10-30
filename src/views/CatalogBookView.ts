@@ -95,6 +95,6 @@ export class CatalogBookView extends BaseView {
     const image = this.createElement("img", "") as HTMLImageElement; image.src = book.coverUrl; image.alt = this.t("ui.catalog.coverOf", { title: book.title }); image.decoding = "async"; image.referrerPolicy = "no-referrer"; image.addEventListener("error", fallback, { once: true }); root.append(image); bindCoverBackdrop(root, image);
   }
   private meta(root: HTMLElement, label: string, value: string): void { root.append(this.createElement("dt", "", label), this.createElement("dd", "", value)); }
-  private formatSize(bytes: number): string { return new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(bytes / 1024 / 1024) + " MB"; }
+  private formatSize(bytes: number): string { return I18nManager.shared.formatter.number(bytes / 1024 / 1024, I18nManager.shared.locale, { maximumFractionDigits: 1 }) + " MB"; }
   private logDownload(stage: string, details: Record<string, unknown>): void { reportNativeDownloadDiagnostic(stage, details); }
 }

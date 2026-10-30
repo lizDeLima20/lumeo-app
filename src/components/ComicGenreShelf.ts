@@ -1,3 +1,4 @@
+import { I18nManager } from "../i18n/I18nManager";
 import type { Book } from "../models/Book";
 import type { Genre } from "../models/Genre";
 import { ComicShelfGrouping } from "../reader/comic/ComicCollectionTrail";
@@ -29,7 +30,7 @@ export class ComicGenreShelf {
     heading.addEventListener("click", () => this.onGenreOpen(this.genre.id));
     bindShelfRename(heading, this.genre, this.onRename);
     const count = document.createElement("span");
-    count.className = "genre-shelf__count"; count.textContent = `${this.books.length} ${this.books.length === 1 ? "HQ" : "HQs"}`;
+    count.className = "genre-shelf__count"; count.textContent = I18nManager.shared.plural("format.comics", this.books.length);
     section.append(heading, count);
     for (const row of new ComicShelfGrouping().rows(this.books, this.genre.driveFolderId, this.genre.name)) {
       const group = document.createElement("section");

@@ -170,6 +170,6 @@ export class ComicDetailsView extends BaseView {
     root.append(this.createElement("dt", "", label), this.createElement("dd", "", value));
   }
   private formatSize(bytes: number): string {
-    return new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(bytes / 1024 / 1024) + " MB";
+    return I18nManager.shared.formatter.number(bytes / 1024 / 1024, I18nManager.shared.locale, { maximumFractionDigits: 1 }) + " MB";
   }
 }

@@ -26,3 +26,5 @@ google-services.json
 .agents/
 .aws/
 .codex/
+.vercel
+.env*

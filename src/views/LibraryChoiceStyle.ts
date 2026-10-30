@@ -2,7 +2,7 @@ import type { SupportedLocale } from "../i18n/I18nManager";
 
 /**
  * How the library choice (books / comics) is presented per interface language:
- * - "default": the approved Brazilian art, unchanged (pt-BR and any other locale);
+ * - "default": the approved shelf art, unchanged (pt-BR and pt-PT, whose labels are its own);
  * - "art": the two English neon artworks, each one a button of its own;
  * - "native": native Spanish buttons, no artwork.
  */

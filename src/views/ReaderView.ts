@@ -310,7 +310,7 @@ export class ReaderView extends BaseView {
   private showContext():void{const anchor=this.selectedAnchor;if(!anchor||!this.reflow)return;const paragraphs=this.reflow.allPages.flatMap(page=>page.paragraphs);this.lookupPanel.context(this.lookup.localContext(anchor.blockId,paragraphs));}
   private async showOrigin():Promise<void>{const text=this.selectedAnchor?.selectedText;if(!text)return;this.lookupPanel.loading("Buscando origem…");try{this.lookupPanel.origin(await this.lookup.wordOrigin(text,this.sourceLanguage));}catch(error){this.lookupPanel.error(this.lookupMessage(error),()=>void this.showOrigin());}}
   private webSearch():void{if(!this.selectedAnchor)return;try{this.lookup.webSearch(this.selectedAnchor.selectedText);}catch(error){this.lookupPanel.error(this.lookupMessage(error),()=>this.webSearch());}}
-  private lookupMessage(error:unknown):string{return error instanceof Error?error.message:tr("readerView.queryFailed");}
+  private lookupMessage(error:unknown):string{return error instanceof Error?this.i18n.message(error.message):tr("readerView.queryFailed");}
   /** "Mais" -> ficha de estudo: everything the reader has kept about one trecho, in one
    *  place - the trecho itself, the book, where it is, significado/tradução if looked up
    *  and kept, and the reader's own note, editable right there. Opening it on a selection
@@ -356,7 +356,7 @@ export class ReaderView extends BaseView {
     const value=this.createElement("span","",saved??this.i18n.t("reader.card.notSaved"));row.append(value);
     const action=this.createElement("button","link-button reader-study-card__lookup",actionLabel) as HTMLButtonElement;action.type="button";
     action.hidden=Boolean(saved);
-    action.addEventListener("click",async()=>{action.disabled=true;action.textContent=this.i18n.t("reader.card.looking");try{value.textContent=await fetch();action.hidden=true;}catch(error){value.textContent=error instanceof Error?error.message:this.i18n.t("reader.card.lookupFailed");}finally{action.disabled=false;}});
+    action.addEventListener("click",async()=>{action.disabled=true;action.textContent=this.i18n.t("reader.card.looking");try{value.textContent=await fetch();action.hidden=true;}catch(error){value.textContent=error instanceof Error?this.i18n.message(error.message):this.i18n.t("reader.card.lookupFailed");}finally{action.disabled=false;}});
     row.append(action);return row;
   }
   private async createHighlight(color:HighlightColor):Promise<Highlight|null>{if(!this.selectedAnchor||!this.reflowBook)return null;const value=await this.highlights.create(this.reflowBook.id,this.selectedAnchor,color);StudyEventBus.shared.publish({bookId:this.reflowBook.id,type:"created"});this.selectedAnchor=null;this.selections.clear();this.renderReflow();return value;}
@@ -430,13 +430,13 @@ export class ReaderView extends BaseView {
     const close = (): void => { layer.remove(); this.stage?.focus(); };
     cancel.addEventListener("click", () => { cancelAction(); close(); });
     layer.addEventListener("click", (event) => { if (event.target === layer) { cancelAction(); close(); } });
-    dialog.addEventListener("submit", async (event) => { event.preventDefault(); try { await action(); close(); } catch (caught) { error.textContent = caught instanceof Error ? caught.message : tr("readerView.invalidValue"); } });
+    dialog.addEventListener("submit", async (event) => { event.preventDefault(); try { await action(); close(); } catch (caught) { error.textContent = caught instanceof Error ? this.i18n.message(caught.message) : tr("readerView.invalidValue"); } });
     input.focus();
   }
 
   private showError(message: string): void {
     if (!this.element) return; this.element.replaceChildren(); const error = this.createElement("div", "reader-error");
-    error.append(this.createElement("h1", "section-title", tr("readerView.openFailed")), this.createElement("p", undefined, message));
+    error.append(this.createElement("h1", "section-title", tr("readerView.openFailed")), this.createElement("p", undefined, this.i18n.message(message)));
     const back = this.createElement("button", "button button--primary", tr("readerView.backToLibrary")); back.type = "button"; back.addEventListener("click", this.onBack); error.append(back); this.element.append(error);
   }
   private errorMessage(error: unknown): string {

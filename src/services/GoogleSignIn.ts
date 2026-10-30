@@ -22,7 +22,7 @@ export class GoogleSignIn {
     const raw = hex(crypto.getRandomValues(new Uint8Array(24)));
     return { raw, hashed: hex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw)))) };
   }
-  public static locale(): string { const locale = I18nManager.shared.locale; return locale === "en-US" ? "en" : locale === "es" ? "es" : "pt-BR"; }
+  public static locale(): string { const locale = I18nManager.shared.locale; return locale === "en-US" ? "en" : locale === "es" ? "es" : locale; }
   public async load(): Promise<GoogleIdApi> { return (await GoogleIdentityServices.load()).accounts.id; }
 
   public async render(host: HTMLElement, text: GoogleButtonText, onCredential: (credential: string, nonce: string) => void): Promise<void> {

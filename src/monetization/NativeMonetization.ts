@@ -1,11 +1,11 @@
 import { Capacitor, registerPlugin, type Plugin, type PluginListenerHandle } from "@capacitor/core";
 
 export interface ServerEntitlement { premium: boolean; source?: string | null; expiresAt?: string | null; checkedAt?: number; offline?: boolean; pending?: boolean; }
-export interface PlayOffer { basePlanId?: string; offerId?: string | null; offerToken: string; price: string; period?: string; phases?: number; }
+export interface PlayOffer { basePlanId?: string; offerId?: string | null; offerToken: string; price: string; currencyCode?: string; period?: string; recurrenceMode?: number; phases?: number; }
 export interface PlayProduct { productId: string; title: string; kind: "subscription" | "lifetime"; offers: PlayOffer[]; }
 
 interface LumeoBillingPlugin extends Plugin {
-  products(options: { subscriptions: string[]; lifetime: string[] }): Promise<{ products: PlayProduct[] }>;
+  products(): Promise<{ products: PlayProduct[] }>;
   purchase(options: { productId: string; offerToken: string }): Promise<ServerEntitlement>;
   restore(): Promise<ServerEntitlement>;
   entitlement(): Promise<ServerEntitlement>;

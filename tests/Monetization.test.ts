@@ -2,18 +2,18 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { AdsController } from "../src/monetization/AdsController";
 import { MONETIZATION } from "../src/monetization/MonetizationConfig";
-import type { PlayProduct, ServerEntitlement } from "../src/monetization/NativeMonetization";
-import { PremiumManager, planOffers } from "../src/monetization/PremiumManager";
-import { purchaseError, statusText } from "../src/views/PremiumView";
+import { I18nManager, LocaleFormatter, LocaleRepository, SUPPORTED_LOCALES, TranslationDictionary } from "../src/i18n/I18nManager";
+import type { PlayOffer, PlayProduct, ServerEntitlement } from "../src/monetization/NativeMonetization";
+import { PremiumManager, annualOffer } from "../src/monetization/PremiumManager";
+import { premiumDate, purchaseError, statusText } from "../src/views/PremiumView";
 
-const products: PlayProduct[] = [
-  { productId: "lumeo_premium", title: "Premium", kind: "subscription", offers: [
-    { basePlanId: "monthly", offerId: null, offerToken: "m", price: "US$ 4,99" },
-    { basePlanId: "monthly", offerId: "intro", offerToken: "m-intro", price: "US$ 0,99", phases: 2 },
-    { basePlanId: "annual", offerId: null, offerToken: "a", price: "US$ 39,99" },
-  ] },
-  { productId: "lumeo_premium_lifetime", title: "Vitalício", kind: "lifetime", offers: [{ offerToken: "l", price: "US$ 59,99" }] },
-];
+const annual = (over: Partial<PlayOffer> = {}): PlayOffer => ({ basePlanId: "annual", offerId: null, offerToken: "a", price: "US$ 9.99", currencyCode: "USD", period: "P1Y", recurrenceMode: 1, phases: 1, ...over });
+const subscription = (...offers: PlayOffer[]): PlayProduct => ({ productId: "lumeo_premium", title: "Premium", kind: "subscription", offers });
+const products: PlayProduct[] = [subscription(
+  { basePlanId: "monthly", offerId: null, offerToken: "m", price: "US$ 4.99", currencyCode: "USD", period: "P1M", recurrenceMode: 1, phases: 1 },
+  annual({ offerId: "intro", offerToken: "a-intro", price: "US$ 0.99", phases: 2 }),
+  annual(),
+)];
 function billing(entitlement: ServerEntitlement, cached: ServerEntitlement = { premium: false }) {
   const calls: string[] = [];
   return { calls, plugin: {
@@ -22,15 +22,57 @@ function billing(entitlement: ServerEntitlement, cached: ServerEntitlement = { p
   } };
 }
 
-it("à venda só o Premium anual, com o preço do Google Play do país de cobrança", () => {
-  assert.deepEqual([...MONETIZATION.visiblePlans], ["annual"]);
-  assert.deepEqual(planOffers(products).map(offer => [offer.plan, offer.productId, offer.offerToken, offer.price]), [["annual", "lumeo_premium", "a", "US$ 39,99"]]);
-  assert.deepEqual(planOffers([]), [], "sem produtos no Play, nenhum plano à venda");
+it("novas compras: só o plano anual renovável de lumeo_premium, sem oferta de entrada", () => {
+  assert.deepEqual(annualOffer(products), { productId: "lumeo_premium", offerToken: "a", price: "US$ 9.99", currencyCode: "USD" });
+  assert.equal(annualOffer([]), null, "sem produtos no Play, nada à venda");
 });
 
-it("mensal e vitalício continuam possíveis quando forem ligados (plano base, sem oferta de entrada)", () => {
-  const offers = planOffers(products, ["monthly", "annual", "lifetime"]);
-  assert.deepEqual(offers.map(offer => [offer.plan, offer.offerToken, offer.price]), [["monthly", "m", "US$ 4,99"], ["annual", "a", "US$ 39,99"], ["lifetime", "l", "US$ 59,99"]]);
+it("ofertas mensais, pré-pagas, inválidas e de outros produtos nunca são vendidas", () => {
+  const refused: Array<[string, PlayProduct]> = [
+    ["mensal", subscription(annual({ basePlanId: "monthly", period: "P1M" }))],
+    ["plano anual com período mensal", subscription(annual({ period: "P1M" }))],
+    ["pré-pago (sem renovação)", subscription(annual({ recurrenceMode: 3 }))],
+    ["recorrência limitada", subscription(annual({ recurrenceMode: 2 }))],
+    ["oferta de entrada", subscription(annual({ offerId: "intro" }))],
+    ["mais de uma fase", subscription(annual({ phases: 2 }))],
+    ["sem preço", subscription(annual({ price: " " }))],
+    ["sem moeda", subscription(annual({ currencyCode: undefined }))],
+    ["sem token", subscription(annual({ offerToken: "" }))],
+    ["sem dados de recorrência", subscription(annual({ recurrenceMode: undefined, period: undefined, phases: undefined }))],
+    ["outro produto", { ...subscription(annual()), productId: "outro_app" }],
+    ["produto antigo vitalício", { productId: "lumeo_premium_lifetime", title: "Vitalício", kind: "lifetime", offers: [{ offerToken: "l", price: "US$ 59.99" }] }],
+  ];
+  for (const [name, product] of refused) assert.equal(annualOffer([product]), null, name);
+});
+
+it("o preço do Billing fica intacto, em qualquer moeda e com a interface em qualquer idioma", () => {
+  const prices: Array<[string, string]> = [["BRL", "R$ 25,00"], ["USD", "US$ 9.99"], ["CAD", "CA$ 13.99"], ["GBP", "£7.99"], ["EUR", "8,99 €"], ["MXN", "MX$ 179.00"], ["COP", "COP$ 39.900"], ["CLP", "CLP$ 8.990"]];
+  for (const [currencyCode, price] of prices) {
+    const offer = annualOffer([subscription(annual({ price, currencyCode }))])!;
+    assert.equal(offer.price, price); assert.equal(offer.currencyCode, currencyCode);
+    for (const locale of SUPPORTED_LOCALES) {
+      const i18n = new I18nManager(new LocaleRepository({ load: async () => locale, save: async () => undefined } as never), new TranslationDictionary(), new LocaleFormatter());
+      assert.ok(i18n.tIn(locale, "premium.perYear", { price: offer.price }).includes(price), `${locale} ${currencyCode}`);
+    }
+  }
+});
+
+it("a data de validade segue o idioma da interface", () => {
+  const iso = "2027-03-05T12:00:00Z";
+  assert.equal(premiumDate(iso, "pt-BR"), "5 de março de 2027");
+  assert.equal(premiumDate(iso, "pt-PT"), "5 de março de 2027");
+  assert.equal(premiumDate(iso, "en-US"), "March 5, 2027");
+  assert.equal(premiumDate(iso, "es"), "5 de marzo de 2027");
+});
+
+it("sem oferta, o motivo é dito e nenhum preço é inventado", async () => {
+  const none = new PremiumManager({ ...billing({ premium: false }).plugin, products: async () => ({ products: [subscription(annual({ recurrenceMode: 3 }))] }) } as never);
+  assert.equal(await none.annualOffer(), null);
+  assert.equal(await new PremiumManager(null).annualOffer(), null);
+  const t = (key: string) => key;
+  assert.equal(purchaseError({ code: "OFFER_NOT_ALLOWED" }, t), "premium.noOffer");
+  assert.equal(purchaseError({ code: "PRODUCT_NOT_LOADED" }, t), "premium.noOffer");
+  assert.equal(purchaseError({ code: "BILLING_UNAVAILABLE_3" }, t), "premium.unavailable");
 });
 
 it("sem conexão, uma assinatura que passou da data volta ao plano gratuito; dentro do prazo continua", async () => {
@@ -57,17 +99,35 @@ it("o Premium é o que o servidor responde; o cache só serve até a resposta ch
 
 it("compra pendente não libera Premium; compra confirmada pelo servidor libera", async () => {
   const pending = new PremiumManager(billing({ premium: false, pending: true }).plugin as never);
-  await pending.purchase({ plan: "annual", productId: "lumeo_premium", offerToken: "a", price: "x" });
+  await pending.purchase({ productId: "lumeo_premium", offerToken: "a", price: "x", currencyCode: "USD" });
   assert.equal(pending.premium, false);
   const paid = new PremiumManager(billing({ premium: true, source: "play_lifetime" }).plugin as never);
-  await paid.purchase({ plan: "lifetime", productId: "lumeo_premium_lifetime", offerToken: "l", price: "x" });
-  assert.equal(paid.premium, true); assert.equal(paid.current.source, "play_lifetime");
+  await paid.purchase({ productId: "lumeo_premium", offerToken: "a", price: "x", currencyCode: "USD" });
+  assert.equal(paid.premium, true);
+  const restored = new PremiumManager(billing({ premium: true, source: "play_lifetime" }).plugin as never);
+  await restored.restore();
+  assert.equal(restored.premium, true, "um vitalício antigo do Play continua restaurável"); assert.equal(restored.current.source, "play_lifetime");
+});
+
+it("pagamento pendente aprovado com o app aberto libera o Premium sem reabrir", async () => {
+  let notify: (value: ServerEntitlement) => void = () => undefined;
+  const fake = { ...billing({ premium: false }).plugin, addListener: async (_: string, listener: (value: ServerEntitlement) => void) => { notify = listener; } };
+  const manager = new PremiumManager(fake as never); await manager.start();
+  assert.equal(manager.premium, false);
+  notify({ premium: true, source: "play_subscription", expiresAt: new Date(Date.now() + 86_400_000).toISOString() });
+  assert.equal(manager.premium, true);
+});
+
+it("sem resposta do servidor, nada novo vira Premium: quem é gratuito continua gratuito", async () => {
+  const fake = { ...billing({ premium: false }).plugin, entitlement: async () => { throw new Error("offline"); } };
+  const manager = new PremiumManager(fake as never); await manager.start();
+  assert.equal(manager.premium, false); assert.equal(manager.current.offline, true);
 });
 
 it("fora do Android (sem Play Billing) o app é gratuito e não vende nada", async () => {
   const manager = new PremiumManager(null);
   await manager.start();
-  assert.equal(manager.available, false); assert.equal(manager.current.status, "free"); assert.deepEqual(await manager.offers(), []);
+  assert.equal(manager.available, false); assert.equal(manager.current.status, "free"); assert.equal(await manager.annualOffer(), null);
 });
 
 function adsFake(prepared = { enabled: true, canRequestAds: true, privacyOptionsRequired: false }) {
@@ -122,5 +182,7 @@ it("mensagens: cancelar não mostra erro; estados Premium dizem a origem", () =>
   assert.equal(purchaseError({ code: "SIGN_IN_REQUIRED" }, t), "premium.signIn");
   assert.equal(statusText({ status: "premium", source: "hotmart", expiresAt: null, offline: false }, t, d => d), "premium.activeHotmart");
   assert.equal(statusText({ status: "premium", source: "play_lifetime", expiresAt: null, offline: false }, t, d => d), "premium.activeLifetime");
+  assert.equal(statusText({ status: "premium", source: "play_subscription", expiresAt: "2027-03-05T12:00:00Z", offline: false }, t, d => `até ${d}`), "até 2027-03-05T12:00:00Z");
+  assert.equal(statusText({ status: "premium", source: "play_subscription", expiresAt: "lixo", offline: false }, t, d => d), "premium.activeSubscription");
   assert.equal(statusText({ status: "free", source: null, expiresAt: null, offline: true }, t, d => d), "premium.offline");
 });

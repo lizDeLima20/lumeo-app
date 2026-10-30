@@ -88,6 +88,38 @@ export interface EntitlementRecord {
   playSubscriptions?: Record<string, SubscriptionRecord>;
   playLifetimes?: Record<string, LifetimeRecord>;
   hotmart?: { active: boolean };
+  playCheckedAt?: { toMillis(): number };
+}
+
+/** True when Play says this purchase was made by another Lumeo account: it is never granted here. */
+export function belongsToAnotherAccount(ownerTag: string | null, uid: string): boolean {
+  return Boolean(ownerTag) && ownerTag !== accountTag(uid);
+}
+
+/** One Hotmart order. A buyer keeps access while any order is approved: refunding one purchase, or
+ *  an unpaid second attempt being canceled, says nothing about the others. */
+export interface HotmartPurchase { productId: string; status: "approved" | "revoked"; event: string; at: number }
+export type HotmartBuyer = { purchases?: Record<string, HotmartPurchase> };
+
+export function hotmartBuyerApproved(buyer: HotmartBuyer | undefined): boolean {
+  return Object.values(buyer?.purchases ?? {}).some(purchase => purchase.status === "approved");
+}
+
+/** Webhooks may arrive late or out of order: an older event never undoes a newer one. */
+export function isNewerHotmartEvent(current: HotmartPurchase | undefined, at: number): boolean {
+  return !current || !at || at >= current.at;
+}
+
+const PLAY_RECHECK_MS = 24 * 60 * 60 * 1000;
+/**
+ * Whether to ask Play again when the app opens. Without Premium, always: a renewal notification may
+ * have been missed. With Premium from Play, once a day: a refund notification may have been missed
+ * too, and an annual plan would otherwise keep going for months. Hotmart does not depend on Play.
+ */
+export function shouldRecheckPlay(current: Entitlement, checkedAt: number | undefined, now = Date.now()): boolean {
+  if (!current.premium) return true;
+  if (current.source === "hotmart") return false;
+  return checkedAt === undefined || now - checkedAt >= PLAY_RECHECK_MS;
 }
 
 export interface Entitlement { premium: boolean; source: "play_lifetime" | "hotmart" | "play_subscription" | null; expiresAt: string | null; }

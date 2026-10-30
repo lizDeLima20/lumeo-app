@@ -232,7 +232,7 @@ function button(text: string, label: string): HTMLButtonElement { const value = 
 function clock(seconds: number): string { const whole = Math.max(0, Math.round(seconds)), minutes = Math.floor(whole / 60), remaining = whole % 60; return `${minutes}:${String(remaining).padStart(2, "0")}`; }
 function progressRatio(state: AudiobookPlayerState): number { return state.duration > 0 ? Math.max(0, Math.min(1, state.position / state.duration)) : 0; }
 function percent(value: number | null): number { return Math.max(0, Math.min(100, Math.round(value ?? 0))); }
-function humanSize(value?: string): string { const bytes = Number(value); return Number.isFinite(bytes) && bytes > 0 ? `${(bytes / 1024 / 1024).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} MB` : tr("audio.chapter"); }
+function humanSize(value?: string): string { const bytes = Number(value); return Number.isFinite(bytes) && bytes > 0 ? `${(bytes / 1024 / 1024).toLocaleString(I18nManager.shared.locale, { maximumFractionDigits: 1 })} MB` : tr("audio.chapter"); }
 function fold(value: string): string { return value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("pt-BR"); }
 
 /** What the LP says under its title. */

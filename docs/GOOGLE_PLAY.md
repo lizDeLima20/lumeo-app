@@ -19,12 +19,14 @@ Pacote: `com.lumeo.reader` · `minSdk` 23 · `targetSdk`/`compileSdk` 36 (exigid
   - Debug: IDs oficiais de teste do Google.
   - Release: IDs reais em `~/.lumeo/admob.properties` (`appId=`, `bannerId=`, `enabled=true`). Sem esse arquivo, o release sai sem anúncios.
 - Play Billing 9.1.0: plugin `LumeoBillingPlugin`, `src/monetization/PremiumManager.ts`, tela `PremiumView` (rota `premium`, item "Lumeo Premium" no menu). Preços vêm do Play, no país de cobrança de quem compra; nada de preço no código.
-- À venda: **só o Premium anual** (`lumeo_premium`, plano base `annual`). Mensal e vitalício continuam suportados (compra, restauração, servidor), mas fora da tela: para voltar a vendê-los, basta incluí-los em `visiblePlans` (`src/monetization/MonetizationConfig.ts`).
+- Novas compras: **só o Premium anual** (`lumeo_premium`, plano base `annual`, 1 fase, `P1Y`, renovação automática, sem ofertas de entrada). A regra é conferida no app (`annualOffer`) e no nativo (`PremiumOfferRules.java`). Compras antigas de outros produtos continuam restauráveis e válidas no servidor. Sem oferta válida, a compra fica desabilitada: nunca há preço estimado, conversão ou valor de reserva.
+- O idioma da interface não define país, moeda nem preço: isso depende da conta Google Play. O app mostra literalmente o `getFormattedPrice()`.
 - Regras do Premium (decididas no servidor, `functions/src/entitlement.ts`):
   - Ativo, em carência ou **cancelado dentro do período pago** → Premium, sem anúncios, até a data de expiração.
   - Expirado, suspenso, pausado, revogado ou reembolsado → plano gratuito, com anúncios (se os anúncios reais estiverem ligados).
   - Sem conexão, o app usa a última resposta do servidor, mas uma assinatura que passou da data volta ao gratuito até o servidor confirmar a renovação.
-  - Compradores da Hotmart: Premium sem prazo, independente do Play.
+  - Compradores da Hotmart: Premium sem prazo, pelo mesmo mecanismo de conta/e-mail verificado, sem migração para assinatura.
+- Idiomas: `pt-BR`, `pt-PT`, `en-US`, `es` (interface) e `values`, `values-pt-rPT`, `values-en`, `values-es` (controles de audiolivros e lembretes). Francês não está incluído nesta etapa.
 - Backend (Firebase, sem deploy feito): `functions/` (`verifyPlayPurchase`, `getEntitlement`, `playBillingNotifications`, `hotmartWebhook`), `firestore.rules`, `firebase.json`, `.firebaserc`.
 - Textos em português, inglês e espanhol.
 
@@ -42,7 +44,9 @@ Pacote: `com.lumeo.reader` · `minSdk` 23 · `targetSdk`/`compileSdk` 36 (exigid
 ## Hotmart
 
 - Webhook (v2) apontando para a URL da função `hotmartWebhook`, com o mesmo hottok.
-- Premium é concedido quando o comprador entra no app com a **mesma conta Google/e-mail** da compra (e-mail verificado). Compras antigas: reenviar os eventos pela Hotmart ou importar a lista de compradores (pedir antes).
+- Premium é concedido quando o comprador entra no app com a **mesma conta Google/e-mail** da compra (e-mail verificado). O acesso é por pedido: reembolsar ou cancelar um pedido não tira o acesso de quem tem outro aprovado.
+- [ ] **Antes de ligar anúncios reais: carregar os compradores antigos.** O webhook só recebe eventos novos: sem reenviar os eventos pela Hotmart ou importar a lista para `hotmartBuyers`, quem já comprou veria anúncios.
+- [ ] Definir o que fazer com quem comprou com um e-mail e entra no app com outro Google: hoje não há como vincular.
 
 ## Google Play Console
 
@@ -61,14 +65,40 @@ Pacote: `com.lumeo.reader` · `minSdk` 23 · `targetSdk`/`compileSdk` 36 (exigid
 **Monetização**
 - [ ] Perfil de pagamentos.
 - [ ] Assinatura `lumeo_premium` com **um plano base ativo: `annual`**, renovação automática, período de 1 ano.
-  - Preço base: **US$ 9,99/ano** nos Estados Unidos.
-  - **Brasil: R$ 25,00/ano** (preço próprio em BRL). O Console converte US$ 9,99 automaticamente para os outros países; edite o Brasil à mão. O preço no Brasil já inclui impostos.
-  - Revise os demais países (o Console usa a conversão de US$ 9,99) ou restrinja a distribuição.
+  - Preços de referência, **só para conferência no Console** (nada disto está no código do app):
+
+    | País | Referência anual |
+    |---|---:|
+    | Brasil | R$ 25,00 |
+    | Estados Unidos | US$ 9,99 |
+    | Canadá | CA$ 13,99 |
+    | Reino Unido | £ 7,99 |
+    | Portugal e Espanha | € 8,99 |
+    | México | MX$ 179 |
+    | Colômbia | COP$ 39.900 |
+    | Chile | CLP$ 8.990 |
+
+  - O Console converte o preço base automaticamente para os outros países; edite à mão os países da tabela e revise os demais ou restrinja a distribuição.
   - Sem oferta de entrada ou teste grátis por enquanto (o app mostra o preço do plano base).
-  - Não crie o plano `monthly` nem o produto `lumeo_premium_lifetime` agora. Se já existirem, deixe-os inativos.
+  - Não crie o plano `monthly` nem o produto `lumeo_premium_lifetime`. Se já existirem, deixe-os inativos: o app não os oferece.
   - Período de carência e retenção de conta: manter os padrões do Console (o servidor já trata carência como Premium e retenção como gratuito).
 - [ ] Notificações em tempo real: tópico `projects/lumeo-leitor/topics/play-billing`.
 - [ ] Usuários e permissões: convidar a conta de serviço das funções com "Ver dados financeiros" e "Gerenciar pedidos e assinaturas".
+
+**Política de Privacidade: validar antes de publicar** (texto em `src/i18n/PrivacyPolicyContent.ts`, nos 4 idiomas)
+- [ ] Revisão jurídica, inclusive da tradução para pt-PT.
+- [ ] Identificação do responsável pelos dados e um contato real: o código só tem "canal oficial", sem e-mail.
+- [ ] Prazo de conservação dos dados no servidor: hoje não há eliminação automática; o texto diz "enquanto necessário ou até pedido".
+- [ ] Exclusão de conta: a Play exige caminho dentro do app e por link na web para apps que criam contas. Hoje só há sair da conta; a exclusão depende de pedido pelo contato.
+- [ ] Público-alvo e menores de idade: a política não trata disso, e a escolha afeta os anúncios.
+- [ ] Versão pública: `pagina-de-vendas/privacidade.html` não foi alterada e precisa do mesmo conteúdo para servir de URL no Console.
+- [ ] Formulário de Segurança dos dados coerente com a política, incluindo o envio de trechos ao MyMemory e de palavras ao Free Dictionary API.
+
+**Pendências externas (nenhuma alterada pelo código)**
+- [ ] Disponibilidade do app e do plano em cada país.
+- [ ] Preços efetivos conforme a tabela acima.
+- [ ] Renovação automática ativa no plano `annual`.
+- [ ] Nome e descrição da assinatura localizados em português do Brasil, português de Portugal, inglês e espanhol.
 
 **AdMob**
 - [ ] Criar o app no AdMob vinculado ao `com.lumeo.reader` e um bloco de banner adaptativo.
@@ -80,3 +110,19 @@ Pacote: `com.lumeo.reader` · `minSdk` 23 · `targetSdk`/`compileSdk` 36 (exigid
 - [ ] Faixa de teste interno com o AAB; testadores de licença (compras de teste sem cobrança).
 - [ ] Contas pessoais criadas depois de nov/2023: teste fechado com 12 testadores por 14 dias antes da produção.
 - [ ] Testar com testadores de licença (as renovações anuais de teste duram minutos): compra anual, preço exibido numa conta BR e numa US, restauração, cancelamento (Premium continua até o fim), expiração (anúncios de teste voltam), reembolso/revogação (volta ao gratuito), compra pendente e um comprador da Hotmart (continua Premium).
+
+## Reproduzir um AAB
+
+O AAB `Lumeo-PlayStore-v1.2-5.aab` (SHA-256 `5a044f47afa4b9159208e4a466f5879e5a8b7e767c143469605229e446088b5e`) é gerado com `npm run android:bundle` a partir do commit da versão 1.2, mais o que fica de propósito fora do git:
+
+- `android/app/google-services.json`, `.env.local` e `~/.lumeo/upload/` (chave de upload);
+- os modelos das HQs em `android/app/src/main/assets/models/`, abaixo, necessários também para um teste que lê o NOTICE deles;
+- `public/ocr/manifest.json` é regravado a cada build: só o horário muda.
+
+| Modelo | SHA-256 |
+|---|---|
+| `ComicBubbleDetector-NOTICE.txt` | `e5a8dfa210c185447bc0bf9ba2e165a23ccfe68625f7b3b864489809a3624614` |
+| `MobileSAM-NOTICE.txt` | `f1fe62a253b62e46abaa58a4f9ac325cebd09fa7666063eb0a18409cd4728552` |
+| `comic_bubble_detector_v4s_int8.onnx` | `5fe9e4f576e49d4e7e8b0e029d6d3cdc252abd4694113e1cae120e62c931ea79` |
+| `mobile_sam_image_encoder.onnx` | `580f5fb648ea1062c0aabc26217aed56921985f03f0cbbd852bba81d760cc749` |
+| `sam_mask_decoder_single.onnx` | `93915fc7c993ab9d59ab8c9ccd3bce37f7509c81ab4150a74abd4d2abbd8570d` |

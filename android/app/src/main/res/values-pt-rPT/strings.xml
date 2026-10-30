@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- European Portuguese: the audiobook player's notification and lock-screen controls and the reading reminder; Android picks the phone's language. -->
+<resources>
+    <string name="audiobook_channel_name">Audiolivros em reprodução</string>
+    <string name="audiobook_rewind">Recuar 15 segundos</string>
+    <string name="audiobook_forward">Avançar 15 segundos</string>
+    <string name="audiobook_close">Fechar o leitor</string>
+    <string name="audiobook_previous">Capítulo anterior</string>
+    <string name="audiobook_next">Capítulo seguinte</string>
+    <string name="audiobook_play">Reproduzir</string>
+    <string name="audiobook_pause">Pausa</string>
+    <string name="reminder_channel_name">Lembrete de leitura</string>
+    <string name="reminder_channel_description">Lembretes diários de leitura do Lumeo</string>
+    <string name="reminder_title">Hora de ler</string>
+    <string name="reminder_text">Que tal continuar a sua leitura?</string>
+    <string name="reminder_text_book">Continuar “%1$s”</string>
+</resources>

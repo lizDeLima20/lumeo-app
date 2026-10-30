@@ -262,7 +262,7 @@ export class ComicReaderView extends BaseView {
     // meantime, the overlay this package replaces must not appear and then vanish.
     this.preparing = true;
     const status = this.element?.querySelector<HTMLElement>(".comic-progress");
-    const announce = (message: string): void => { if (status && !this.disposed) status.textContent = message; };
+    const announce = (message: string): void => { if (status && !this.disposed) status.textContent = this.i18n.message(message); };
     try {
       const converter = book.fileType === "cbr" || book.fileType === "cbz"
         ? new ComicArchiveConverter(book.fileType, this.engine instanceof ComicArchiveSource ? this.engine : undefined) : new ComicPdfConverter();
@@ -644,7 +644,7 @@ export class ComicReaderView extends BaseView {
     this.element.replaceChildren();
     const box = this.createElement("div", "comic-error");
     box.append(this.createElement("h1", "section-title", this.i18n.t("reader.comic.openFailed")),
-      this.createElement("p", undefined, error instanceof Error ? error.message : this.i18n.t("reader.comic.openFailed")));
+      this.createElement("p", undefined, error instanceof Error ? this.i18n.message(error.message) : this.i18n.t("reader.comic.openFailed")));
     const back = this.createElement("button", "button button--primary", this.i18n.t("reader.back"));
     back.type = "button"; back.addEventListener("click", this.onBack);
     box.append(back); this.element.append(box);

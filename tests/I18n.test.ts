@@ -20,12 +20,12 @@ const keys = (catalog: object): string[] => Object.keys(catalog).sort();
 describe("I18nManager", () => {
   it("registers exactly the initial supported locales", () => {
     const { manager } = create();
-    assert.deepEqual(manager.getAvailableLocales(), ["pt-BR", "en-US", "es"]);
+    assert.deepEqual(manager.getAvailableLocales(), ["pt-BR", "pt-PT", "en-US", "es"]);
     assert.equal(DEFAULT_LOCALE, "pt-BR");
   });
   it("maps browser locale variants to the supported catalog", () => {
     const { manager } = create();
-    assert.equal(manager.detect("pt-PT"), "pt-BR"); assert.equal(manager.detect("en-GB"), "en-US");
+    assert.equal(manager.detect("pt-PT"), "pt-PT"); assert.equal(manager.detect("pt-AO"), "pt-BR"); assert.equal(manager.detect("en-GB"), "en-US");
     assert.equal(manager.detect("es-MX"), "es"); assert.equal(manager.detect(["ja-JP", "en-GB"]), "en-US");
   });
   it("restores a saved manual locale before browser detection", async () => {
@@ -93,8 +93,8 @@ describe("I18nManager", () => {
       "drawer.premium", "premium.title",
     ]);
     const ES_LEGITIMATE_MATCHES = new Set([
-      // Product name, and Spanish words identical to the Portuguese ones ("Restaurar compras", "Comprar", "Compras verificadas").
-      "drawer.premium", "premium.title", "premium.annual", "premium.restore", "premium.buy", "premium.restored",
+      // Product name, and Spanish words identical to the Portuguese ones ("Restaurar compras", "Compras verificadas").
+      "drawer.premium", "premium.title", "premium.annual", "premium.restore", "premium.restored",
       "google.title", "externalLibrary.title", "externalLibrary.settings", "externalLibrary.cancel", "externalLibrary.open",
       "import.remote.format", "import.remote.openExisting", "import.processing.library", "ui.comic.arc",
       "ui.catalog.sources.catalogFound", "ui.navigation.library", "ui.navigation.settings", "ui.book.edit", "ui.book.format",

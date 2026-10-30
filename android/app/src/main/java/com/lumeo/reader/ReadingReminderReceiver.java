@@ -40,8 +40,8 @@ public final class ReadingReminderReceiver extends BroadcastReceiver {
                 ? new android.app.Notification.Builder(context, ReadingReminderScheduler.CHANNEL_ID) : new android.app.Notification.Builder(context);
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) builder.setSound(sound);
             android.app.Notification notification = builder.setSmallIcon(android.R.drawable.ic_popup_reminder)
-                .setContentTitle("Hora da sua leitura")
-                .setContentText("book".equals(reminder.targetType) && !reminder.bookTitle.isEmpty() ? "Continuar “" + reminder.bookTitle + "”" : "Que tal continuar sua leitura?")
+                .setContentTitle(context.getString(R.string.reminder_title))
+                .setContentText("book".equals(reminder.targetType) && !reminder.bookTitle.isEmpty() ? context.getString(R.string.reminder_text_book, reminder.bookTitle) : context.getString(R.string.reminder_text))
                 .setContentIntent(content).setAutoCancel(true).setOnlyAlertOnce(false).setPriority(android.app.Notification.PRIORITY_MAX).setCategory(android.app.Notification.CATEGORY_ALARM).build();
             notification.flags |= android.app.Notification.FLAG_INSISTENT;
             manager.notify(ReadingReminderScheduler.requestCode(reminder.id), notification);

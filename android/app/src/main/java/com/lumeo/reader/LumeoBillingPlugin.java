@@ -30,8 +30,6 @@ import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.functions.FirebaseFunctions;
 import com.google.firebase.functions.FirebaseFunctionsException;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -52,6 +50,8 @@ public class LumeoBillingPlugin extends Plugin implements PurchasesUpdatedListen
     private final Map<String, ProductDetails> details = new HashMap<>();
     /** The call waiting for the purchase screen's answer. */
     private PluginCall purchaseCall;
+    private final List<ConnectionWaiter> waitingForConnection = new ArrayList<>();
+    private boolean connecting;
 
     @Override
     public void load() {
@@ -66,28 +66,46 @@ public class LumeoBillingPlugin extends Plugin implements PurchasesUpdatedListen
         connected(action, code -> call.reject("Google Play Billing indisponível.", "BILLING_UNAVAILABLE_" + code));
     }
 
+    /** Asks made while connecting wait for that one connection: a second startConnection fails. */
     private void connected(Runnable action, java.util.function.IntConsumer failed) {
         if (client.isReady()) { action.run(); return; }
+        synchronized (waitingForConnection) {
+            waitingForConnection.add(new ConnectionWaiter(action, failed));
+            if (connecting) return;
+            connecting = true;
+        }
         client.startConnection(new BillingClientStateListener() {
             @Override public void onBillingSetupFinished(@NonNull BillingResult result) {
-                if (result.getResponseCode() == BillingClient.BillingResponseCode.OK) action.run();
-                else failed.accept(result.getResponseCode());
+                int code = result.getResponseCode();
+                for (ConnectionWaiter waiter : takeWaiters()) {
+                    if (code == BillingClient.BillingResponseCode.OK) waiter.action.run(); else waiter.failed.accept(code);
+                }
             }
-            @Override public void onBillingServiceDisconnected() { Log.w(TAG, "billing.disconnected"); }
+            @Override public void onBillingServiceDisconnected() {
+                Log.w(TAG, "billing.disconnected");
+                for (ConnectionWaiter waiter : takeWaiters()) waiter.failed.accept(BillingClient.BillingResponseCode.SERVICE_DISCONNECTED);
+            }
         });
     }
 
-    /** Products and their Play prices: {subscriptions:[ids], lifetime:[ids]}. */
+    private List<ConnectionWaiter> takeWaiters() {
+        synchronized (waitingForConnection) {
+            List<ConnectionWaiter> waiters = new ArrayList<>(waitingForConnection);
+            waitingForConnection.clear(); connecting = false;
+            return waiters;
+        }
+    }
+
+    private static final class ConnectionWaiter {
+        final Runnable action; final java.util.function.IntConsumer failed;
+        ConnectionWaiter(Runnable action, java.util.function.IntConsumer failed) { this.action = action; this.failed = failed; }
+    }
+
+    /** The subscription sold to new buyers and its offers, with Google Play's own price text. */
     @PluginMethod
     public void products(PluginCall call) {
         connected(() -> {
-            List<QueryProductDetailsParams.Product> wanted = new ArrayList<>();
-            try {
-                JSArray subs = call.getArray("subscriptions", new JSArray()), lifetime = call.getArray("lifetime", new JSArray());
-                for (int i = 0; i < subs.length(); i++) wanted.add(QueryProductDetailsParams.Product.newBuilder().setProductId(subs.getString(i)).setProductType(BillingClient.ProductType.SUBS).build());
-                for (int i = 0; i < lifetime.length(); i++) wanted.add(QueryProductDetailsParams.Product.newBuilder().setProductId(lifetime.getString(i)).setProductType(BillingClient.ProductType.INAPP).build());
-            } catch (Exception error) { call.reject("Produtos inválidos.", "INVALID_PRODUCTS"); return; }
-            if (wanted.isEmpty()) { call.resolve(new JSObject().put("products", new JSArray())); return; }
+            List<QueryProductDetailsParams.Product> wanted = java.util.Collections.singletonList(QueryProductDetailsParams.Product.newBuilder().setProductId(PremiumOfferRules.SUBSCRIPTION_ID).setProductType(BillingClient.ProductType.SUBS).build());
             client.queryProductDetailsAsync(QueryProductDetailsParams.newBuilder().setProductList(wanted).build(), (result, found) -> {
                 if (result.getResponseCode() != BillingClient.BillingResponseCode.OK) { call.reject("Produtos indisponíveis.", "PRODUCTS_" + result.getResponseCode()); return; }
                 JSArray out = new JSArray();
@@ -101,12 +119,8 @@ public class LumeoBillingPlugin extends Plugin implements PurchasesUpdatedListen
                             List<ProductDetails.PricingPhase> phases = offer.getPricingPhases().getPricingPhaseList();
                             ProductDetails.PricingPhase recurring = phases.get(phases.size() - 1);
                             offers.put(new JSObject().put("basePlanId", offer.getBasePlanId()).put("offerId", offer.getOfferId()).put("offerToken", offer.getOfferToken())
-                                .put("price", recurring.getFormattedPrice()).put("period", recurring.getBillingPeriod()).put("phases", phases.size()));
-                        }
-                    } else if (product.getOneTimePurchaseOfferDetailsList() != null) {
-                        item.put("kind", "lifetime");
-                        for (ProductDetails.OneTimePurchaseOfferDetails offer : product.getOneTimePurchaseOfferDetailsList()) {
-                            offers.put(new JSObject().put("offerToken", offer.getOfferToken()).put("price", offer.getFormattedPrice()));
+                                .put("price", recurring.getFormattedPrice()).put("currencyCode", recurring.getPriceCurrencyCode()).put("period", recurring.getBillingPeriod())
+                                .put("recurrenceMode", recurring.getRecurrenceMode()).put("phases", phases.size()));
                         }
                     }
                     out.put(item.put("offers", offers));
@@ -114,6 +128,18 @@ public class LumeoBillingPlugin extends Plugin implements PurchasesUpdatedListen
                 call.resolve(new JSObject().put("products", out));
             });
         }, call);
+    }
+
+    /** The loaded offer behind this token, if new purchases may use it (see PremiumOfferRules). */
+    private boolean sellable(ProductDetails product, String offerToken) {
+        if (product.getSubscriptionOfferDetails() == null) return false;
+        for (ProductDetails.SubscriptionOfferDetails offer : product.getSubscriptionOfferDetails()) {
+            if (!offer.getOfferToken().equals(offerToken)) continue;
+            List<ProductDetails.PricingPhase> phases = offer.getPricingPhases().getPricingPhaseList();
+            ProductDetails.PricingPhase recurring = phases.get(phases.size() - 1);
+            return PremiumOfferRules.isSellable(product.getProductId(), offer.getBasePlanId(), offer.getOfferId(), phases.size(), recurring.getBillingPeriod(), recurring.getRecurrenceMode(), recurring.getFormattedPrice(), recurring.getPriceCurrencyCode());
+        }
+        return false;
     }
 
     /** Opens Play's purchase sheet: {productId, offerToken}. Resolves with the server's verdict. */
@@ -124,14 +150,14 @@ public class LumeoBillingPlugin extends Plugin implements PurchasesUpdatedListen
         String offerToken = call.getString("offerToken", "");
         if (user == null) { call.reject("Entre na sua conta para assinar.", "SIGN_IN_REQUIRED"); return; }
         if (product == null) { call.reject("Produto não carregado.", "PRODUCT_NOT_LOADED"); return; }
+        if (!sellable(product, offerToken)) { call.reject("Oferta não disponível para novas compras.", "OFFER_NOT_ALLOWED"); return; }
         if (purchaseCall != null) { call.reject("Já existe uma compra em andamento.", "PURCHASE_IN_PROGRESS"); return; }
         connected(() -> {
-            BillingFlowParams.ProductDetailsParams.Builder item = BillingFlowParams.ProductDetailsParams.newBuilder().setProductDetails(product);
-            if (offerToken != null && !offerToken.isEmpty()) item.setOfferToken(offerToken);
+            BillingFlowParams.ProductDetailsParams.Builder item = BillingFlowParams.ProductDetailsParams.newBuilder().setProductDetails(product).setOfferToken(offerToken);
             BillingFlowParams params = BillingFlowParams.newBuilder()
                 .setProductDetailsParamsList(java.util.Collections.singletonList(item.build()))
                 // Ties the purchase to this Lumeo account without revealing it (checked on the server).
-                .setObfuscatedAccountId(accountTag(user.getUid()))
+                .setObfuscatedAccountId(PremiumOfferRules.accountTag(user.getUid()))
                 .build();
             call.setKeepAlive(true); purchaseCall = call;
             BillingResult result = client.launchBillingFlow(getActivity(), params);
@@ -263,25 +289,23 @@ public class LumeoBillingPlugin extends Plugin implements PurchasesUpdatedListen
     }
 
     private void remember(JSObject value) {
-        prefs().edit().putString("entitlement", value.toString()).apply();
+        prefs().edit().putString("entitlement", value.toString()).putString("entitlementUid", currentUid()).apply();
     }
 
+    /** Never another account's answer: signing out or changing account starts from the free plan. */
     private JSObject cached() {
-        try { String raw = prefs().getString("entitlement", null); if (raw != null) return new JSObject(raw); } catch (Exception ignored) { /* damaged: none */ }
+        if (PremiumOfferRules.cacheBelongsTo(prefs().getString("entitlementUid", null), currentUid())) {
+            try { String raw = prefs().getString("entitlement", null); if (raw != null) return new JSObject(raw); } catch (Exception ignored) { /* damaged: none */ }
+        }
         return new JSObject().put("premium", false);
     }
 
-    private SharedPreferences prefs() { return getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE); }
-
-    /** Same derivation as the server's accountTag(): sha256("lumeo:" + uid). */
-    static String accountTag(String uid) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(("lumeo:" + uid).getBytes(StandardCharsets.UTF_8));
-            StringBuilder hex = new StringBuilder();
-            for (byte b : digest) hex.append(String.format("%02x", b));
-            return hex.toString();
-        } catch (Exception error) { return ""; }
+    private static String currentUid() {
+        FirebaseUser user = FirebaseAuth.getInstance().getCurrentUser();
+        return user == null ? null : user.getUid();
     }
+
+    private SharedPreferences prefs() { return getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE); }
 
     @Override
     protected void handleOnDestroy() { if (client != null) client.endConnection(); super.handleOnDestroy(); }

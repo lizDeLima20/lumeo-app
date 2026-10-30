@@ -113,8 +113,8 @@ final class ReadingReminderScheduler {
             .setUsage(AudioAttributes.USAGE_ALARM)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build();
-        NotificationChannel channel = new NotificationChannel(CHANNEL_ID, "Lembrete de leitura", NotificationManager.IMPORTANCE_HIGH);
-        channel.setDescription("Lembretes diários de leitura do Lumeo");
+        NotificationChannel channel = new NotificationChannel(CHANNEL_ID, context.getString(R.string.reminder_channel_name), NotificationManager.IMPORTANCE_HIGH);
+        channel.setDescription(context.getString(R.string.reminder_channel_description));
         channel.setSound(sound, attributes);
         channel.enableVibration(true);
         channel.setVibrationPattern(new long[]{0, 350, 180, 350});

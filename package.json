@@ -12,6 +12,8 @@
     "typecheck:server": "tsc -p server/tsconfig.json --noEmit",
     "test:storage": "tsx --test tests/*.test.ts",
     "test": "npm run test:storage",
+    "test:layout": "node scripts/check-drive-layout.mjs",
+    "test:i18n-layout": "node scripts/check-i18n-layout.mjs",
     "ocr:assets": "node scripts/ocr-assets.mjs",
     "comic:assets": "node scripts/comic-archive-assets.mjs",
     "preview": "vite preview",

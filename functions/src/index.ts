@@ -8,8 +8,8 @@ import { defineSecret, defineString } from "firebase-functions/params";
 import { logger } from "firebase-functions";
 import { GoogleAuth } from "google-auth-library";
 import {
-  PRODUCTS, accountTag, evaluateLifetime, evaluateSubscription, hashEmail, hashToken, hotmartStatus, resolveEntitlement,
-  type EntitlementRecord, type PlayProductPurchase, type PlaySubscription,
+  PRODUCTS, belongsToAnotherAccount, evaluateLifetime, evaluateSubscription, hashEmail, hashToken, hotmartBuyerApproved, hotmartStatus, isNewerHotmartEvent, resolveEntitlement, shouldRecheckPlay,
+  type EntitlementRecord, type HotmartBuyer, type HotmartPurchase, type PlayProductPurchase, type PlaySubscription,
 } from "./entitlement";
 
 /**
@@ -61,11 +61,11 @@ async function linkToken(uid: string, kind: Kind, productId: string, token: stri
 async function readPurchase(uid: string, kind: Kind, productId: string, token: string) {
   if (kind === "subscription") {
     const verdict = evaluateSubscription(await getSubscription(token));
-    if (verdict.ownerTag && verdict.ownerTag !== accountTag(uid)) throw new HttpsError("permission-denied", "PURCHASE_BELONGS_TO_ANOTHER_ACCOUNT");
+    if (belongsToAnotherAccount(verdict.ownerTag, uid)) throw new HttpsError("permission-denied", "PURCHASE_BELONGS_TO_ANOTHER_ACCOUNT");
     return { kind, verdict } as const;
   }
   const verdict = evaluateLifetime(await getLifetime(productId, token));
-  if (verdict.ownerTag && verdict.ownerTag !== accountTag(uid)) throw new HttpsError("permission-denied", "PURCHASE_BELONGS_TO_ANOTHER_ACCOUNT");
+  if (belongsToAnotherAccount(verdict.ownerTag, uid)) throw new HttpsError("permission-denied", "PURCHASE_BELONGS_TO_ANOTHER_ACCOUNT");
   return { kind, verdict } as const;
 }
 
@@ -91,7 +91,7 @@ async function refreshPurchase(uid: string, kind: Kind, productId: string, token
 async function refreshHotmart(uid: string, email: string | undefined, verified: boolean): Promise<void> {
   if (!email || !verified) return;
   const buyer = await db().collection("hotmartBuyers").doc(hashEmail(email)).get();
-  await db().collection("entitlements").doc(uid).set({ hotmart: { active: buyer.exists && buyer.get("status") === "approved" }, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  await db().collection("entitlements").doc(uid).set({ hotmart: { active: hotmartBuyerApproved(buyer.data() as HotmartBuyer | undefined) }, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
 }
 
 async function entitlementOf(uid: string) {
@@ -129,11 +129,14 @@ export const verifyPlayPurchase = onCall({ enforceAppCheck: false }, async reque
 export const getEntitlement = onCall(async request => {
   const user = requireUser(request);
   await refreshHotmart(user.uid, user.token.email, user.token.email_verified === true);
-  const current = await entitlementOf(user.uid);
-  // A subscription past its stored expiry may have renewed without a notification reaching us.
-  if (!current.premium) {
-    const links = await db().collection("playPurchases").where("uid", "==", user.uid).where("kind", "==", "subscription").limit(5).get();
-    for (const link of links.docs) await refreshPurchase(user.uid, "subscription", link.get("productId"), link.get("token")).catch(error => logger.warn("PLAY_REFRESH_FAILED", { reason: error instanceof Error ? error.message : "unknown" }));
+  const ref = db().collection("entitlements").doc(user.uid);
+  const record = (await ref.get()).data() as EntitlementRecord | undefined;
+  // Notifications can be missed, so Play is asked again; if Play is unreachable the stored answer
+  // stands, and nobody loses Premium to an outage.
+  if (shouldRecheckPlay(resolveEntitlement(record), record?.playCheckedAt?.toMillis())) {
+    const links = await db().collection("playPurchases").where("uid", "==", user.uid).limit(10).get();
+    for (const link of links.docs) await refreshPurchase(user.uid, link.get("kind") as Kind, link.get("productId"), link.get("token")).catch(error => logger.warn("PLAY_REFRESH_FAILED", { reason: error instanceof Error ? error.message : "unknown" }));
+    if (!links.empty) await ref.set({ playCheckedAt: FieldValue.serverTimestamp() }, { merge: true });
   }
   return entitlementOf(user.uid);
 });
@@ -170,12 +173,20 @@ export const hotmartWebhook = onRequest({ secrets: [HOTMART_HOTTOK] }, async (re
   const sent = Buffer.from(String(request.get("X-HOTMART-HOTTOK") ?? request.body?.hottok ?? ""));
   const expected = Buffer.from(HOTMART_HOTTOK.value());
   if (!expected.length || sent.length !== expected.length || !timingSafeEqual(sent, expected)) { response.status(401).end(); return; }
-  const body = request.body as { event?: string; data?: { buyer?: { email?: string }; product?: { id?: number | string } } };
+  const body = request.body as { event?: string; creation_date?: number; data?: { buyer?: { email?: string }; product?: { id?: number | string }; purchase?: { transaction?: string } } };
   const allowed = HOTMART_PRODUCT_IDS.value().split(",").map(value => value.trim()).filter(Boolean);
   const productId = String(body.data?.product?.id ?? "");
   const status = hotmartStatus(body.event), email = body.data?.buyer?.email;
   if (!status || !email || !allowed.includes(productId)) { response.status(200).json({ ignored: true }); return; }
-  await db().collection("hotmartBuyers").doc(hashEmail(email)).set({ status, productId, event: body.event, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  // Kept per order (the product, for an event without one), so one refund cannot undo another purchase.
+  const orderId = String(body.data?.purchase?.transaction ?? productId), at = Number(body.creation_date) || 0;
+  const ref = db().collection("hotmartBuyers").doc(hashEmail(email));
+  await db().runTransaction(async transaction => {
+    const buyer = (await transaction.get(ref)).data() as HotmartBuyer | undefined;
+    if (!isNewerHotmartEvent(buyer?.purchases?.[orderId], at)) return;
+    const purchase: HotmartPurchase = { productId, status, event: String(body.event), at };
+    transaction.set(ref, { purchases: { [orderId]: purchase }, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  });
   logger.info("HOTMART_EVENT", { status });
   response.status(200).json({ ok: true });
 });

@@ -13,7 +13,7 @@ describe("lembrete de leitura Android", () => {
     ]);
     assert.match(plugin, /@CapacitorPlugin\(name = "ReadingReminder"/);
     assert.match(plugin, /requestNotificationPermission/); assert.match(plugin, /saveReminders/); assert.match(plugin, /deleteReminder/); assert.match(plugin, /setReminderEnabled/);
-    assert.match(receiver, /Hora da sua leitura/); assert.match(receiver, /notificacao_lembrete/); assert.match(receiver, /FLAG_INSISTENT/);
+    assert.match(receiver, /R\.string\.reminder_title/); assert.match(receiver, /notificacao_lembrete/); assert.match(receiver, /FLAG_INSISTENT/);
     assert.match(receiver, /REMINDER_RECEIVED/); assert.match(receiver, /REMINDER_NOTIFICATION_CREATED/); assert.match(receiver, /REMINDER_SOUND_STARTED/);
     assert.match(receiver, /rescheduleFromSaved/); assert.match(scheduler, /setAndAllowWhileIdle/); assert.match(scheduler, /KEY_REMINDERS/);
     assert.match(scheduler, /setExactAndAllowWhileIdle/); assert.match(scheduler, /REMINDER_SAVED/); assert.match(scheduler, /REMINDER_NEXT_TRIGGER/);
