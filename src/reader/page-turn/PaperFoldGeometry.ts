@@ -23,9 +23,12 @@ export class PaperFoldGeometry {
       for(let col=0;col<=columns;col++){
         const u=col/columns,angle=angleAt(u);
         if(col){const a=angleAt((col-.5)/columns);x+=Math.cos(a)*width/columns;z+=Math.sin(a)*width/columns;}
-        const perspective=1/(1-z/(width*6));
-        data[offset++]=col===0?0:direction*x*perspective/width;
-        data[offset++]=(1-2*v)*perspective;
+        /* No perspective scaling: the lifted paper is drawn at the page's own size. Scaling x and y by
+           1/(1-z/6w) made the turned part 2-4.5% bigger around the page's centre - measured on the Phoenix
+           frames, its text grew and its lines slid up and down against the page at rest. The bend itself
+           (x and z along the arc), the depth order and the light are unchanged. */
+        data[offset++]=col===0?0:direction*x/width;
+        data[offset++]=1-2*v;
         // Greater height is closer to the camera, hence a smaller depth-buffer value.
         data[offset++]=-z/(width*2);
         data[offset++]=u;data[offset++]=v;

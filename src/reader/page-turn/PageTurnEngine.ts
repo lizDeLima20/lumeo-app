@@ -20,6 +20,10 @@ export class PageTurnEngine {
   /** A flick finishes the turn on its own - the range touch readers use (~0.3-0.4 px/ms).
    *  .55px/ms was faster than most thumbs swipe. */
   public static readonly flickVelocity=.3;
+  /** The finger crossing back over where it started by this much, before the leaf has really moved,
+   *  is the reader changing direction: the leaf is mounted again for the new one. */
+  public static readonly redirectPixels=8;
+  public static readonly redirectBeforeProgress=.12;
   /** A whole turn with no hand on the leaf - a click or an arrow key on the desktop Web.
    *  The settle curve above finishes a drag the hand already started: from rest it swept
    *  most of the leaf across in the first ~150ms, so a click read as the text swapping on
@@ -30,6 +34,8 @@ export class PageTurnEngine {
   /* Covers stay with the approved rigid renderer. Internal leaves use only the
      continuous WebGL mesh: the legacy DOM curl is deliberately not mounted for them. */
   private gestureBounds:DOMRect|null=null;
+  /** How far the leaf has come at most in this gesture: once it really lifted, it is never re-mounted. */
+  private peak=0;
   public constructor(private readonly page:HTMLElement,private under:HTMLElement|null,private readonly commit:(direction:TurnDirection)=>void,private readonly geometry=new PageGeometry(),private readonly shadows=new PageShadowRenderer(),private readonly threshold=.3,private readonly coverCurl=new PageCurl(),private readonly flexible=new FlexiblePageCurl()){
     if(typeof requestAnimationFrame==="function")requestAnimationFrame(()=>{if(page.isConnected&&!this.isCover())this.flexible.prepare(page);});
   }
@@ -43,9 +49,32 @@ export class PageTurnEngine {
     this.flexible.prepare(this.page);
     this.flexible.setPointer(x-this.bounds().left,this.pointerY,0);
   }
+  /* The leaf of a turn back is photographed in begin(), once the previous sheet is shown: at rest it is
+     display:none, and a capture then came out a few dozen pixels wide - stretched over the whole leaf,
+     it was the narrow strips of text and torn pieces of page seen on the Phoenix. */
+  /** How far the finger has gone in the direction the leaf was lifted (0 when it went the other way).
+   *  The direction is the one begin() mounted the 3D leaf for, and it holds for the whole gesture:
+   *  its textures (going back, the previous page) were captured for it. Re-reading it from every
+   *  sample turned the leaf the other way whenever the thumb wavered back past its start, and that
+   *  frame showed the text mirrored. */
+  private along(deltaX:number):number{return Math.max(0,this.direction===1?-deltaX:deltaX);}
+  /** A thumb that first went the other way: the leaf is taken down and mounted again for the
+   *  direction the finger is really going, with that direction's textures (going back, the
+   *  previous page). It is never drawn for a direction it was not mounted for. */
+  private redirect(direction:TurnDirection):void{
+    // A cover turns as one rigid board, drawn from the live page: only its direction changes.
+    if(this.isCover()){this.direction=direction;this.page.classList.toggle("page-turn--next",direction===1);this.page.classList.toggle("page-turn--previous",direction===-1);return;}
+    this.flexible.unmount();this.under?.classList.remove("page-turn-under-active");
+    this.direction=direction;
+    this.page.classList.toggle("page-turn--next",direction===1);this.page.classList.toggle("page-turn--previous",direction===-1);
+    if(this.page.classList.contains?.("reflow-sheet")){this.under=(direction===1?this.page.nextElementSibling:this.page.previousElementSibling) as HTMLElement|null;}
+    this.under?.classList.add("page-turn-under-active");
+    const mobilePrevious=this.page.classList.contains?.("reflow-sheet")===true&&direction===-1?this.under:null;
+    this.flexible.mount(this.page,direction,mobilePrevious);
+  }
   public begin(x:number,time=performance.now(),direction:TurnDirection=this.direction,y=this.page.clientHeight/2):boolean{
     if(this.stateValue!=="IDLE")return false;
-    this.stateValue="DRAGGING";this.direction=direction;this.gesture.start(x,time);this.pointerY=y-this.bounds().top;
+    this.stateValue="DRAGGING";this.direction=direction;this.peak=0;this.gesture.start(x,time);this.pointerY=y-this.bounds().top;
     if(this.page.classList.contains?.("reflow-sheet"))this.under=(direction===1?this.page.nextElementSibling:this.page.previousElementSibling) as HTMLElement|null;
     this.page.classList.add("page-turn-active",direction===1?"page-turn--next":"page-turn--previous");this.page.style.willChange="transform";
     /* The page below is part of the scene before the first visual frame.  This is
@@ -64,16 +93,18 @@ export class PageTurnEngine {
   }
   public move(x:number,time=performance.now(),y=this.pointerY+this.bounds().top):number{
     if(this.stateValue!=="DRAGGING")return 0;
-    const sample=this.gesture.update(x,time);this.direction=sample.direction;this.velocity=sample.velocityX;this.pointerY=y-this.bounds().top;
+    const sample=this.gesture.update(x,time);this.velocity=sample.velocityX;this.pointerY=y-this.bounds().top;
+    const reversed=this.direction===1?sample.deltaX>PageTurnEngine.redirectPixels:sample.deltaX<-PageTurnEngine.redirectPixels;
+    if(reversed&&this.peak<PageTurnEngine.redirectBeforeProgress)this.redirect(this.direction===1?-1:1);
     if(!this.isCover())this.flexible.setPointer(x-this.bounds().left,this.pointerY,sample.velocityX);
-    this.pending=this.geometry.calculate(sample.deltaX,this.page.clientWidth,this.direction);
+    this.pending=this.geometry.calculate(this.along(sample.deltaX),this.page.clientWidth,this.direction);this.peak=Math.max(this.peak,this.pending.progress);
     this.schedule();return this.pending.progress;
   }
   public async end(x:number,time=performance.now(),y=this.pointerY+this.bounds().top):Promise<boolean>{
     if(this.stateValue!=="DRAGGING")return false;
-    const sample=this.gesture.finish(x,time);this.direction=sample.direction;this.velocity=sample.velocityX;this.pointerY=y-this.bounds().top;
+    const sample=this.gesture.finish(x,time);this.velocity=sample.velocityX;this.pointerY=y-this.bounds().top;
     if(!this.isCover())this.flexible.setPointer(x-this.bounds().left,this.pointerY,sample.velocityX);
-    const transform=this.geometry.calculate(sample.deltaX,this.page.clientWidth,this.direction);
+    const transform=this.geometry.calculate(this.along(sample.deltaX),this.page.clientWidth,this.direction);
     this.apply(transform);
     const complete=this.shouldComplete(transform.progress,this.velocity,this.direction);
     await this.settle(complete,transform);

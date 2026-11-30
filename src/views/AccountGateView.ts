@@ -1,4 +1,5 @@
 import { FirebaseAccount, FirebaseAccountError, type FirebaseAccountUser } from "../services/FirebaseAccount";
+import { PlayReviewAccess } from "../services/PlayReviewAccess";
 import { I18nManager, type TranslationKey } from "../i18n/I18nManager";
 
 const tr = (key: TranslationKey, parameters?: Readonly<Record<string, string | number>>): string => I18nManager.shared.t(key, parameters);
@@ -45,8 +46,33 @@ export class AccountGateView {
         button.disabled = false; label.textContent = tr("account.continueGoogle");
       } finally { page.removeAttribute("aria-busy"); }
     })());
-    card.append(brand, title, copy, button, status, note);
+    card.append(brand, title, copy, button, ...(PlayReviewAccess.enabled ? [this.reviewAccess()] : []), status, note);
     page.append(card);
     return page;
+  }
+
+  /** Google Play's reviewers: see PlayReviewAccess. */
+  private reviewAccess(): HTMLElement {
+    const section = document.createElement("details"); section.className = "account-gate__review";
+    const summary = document.createElement("summary"); summary.textContent = tr("account.reviewAccess");
+    const form = document.createElement("form"); form.className = "account-gate__review-form"; form.noValidate = true;
+    const field = (type: string, label: string, autocomplete: string): { wrapper: HTMLLabelElement; input: HTMLInputElement } => {
+      const wrapper = document.createElement("label"); wrapper.className = "field";
+      const name = document.createElement("span"); name.className = "field__label"; name.textContent = label;
+      const input = document.createElement("input"); input.className = "input"; input.type = type; input.setAttribute("autocomplete", autocomplete);
+      wrapper.append(name, input); return { wrapper, input };
+    };
+    const email = field("email", tr("account.reviewEmail"), "off"), password = field("password", tr("account.reviewPassword"), "off");
+    const error = document.createElement("p"); error.className = "account-gate__status"; error.dataset.kind = "error"; error.setAttribute("role", "alert");
+    const submit = document.createElement("button"); submit.type = "submit"; submit.className = "button button--primary"; submit.textContent = tr("account.reviewSubmit");
+    form.addEventListener("submit", event => void (async () => {
+      event.preventDefault(); submit.disabled = true; error.textContent = "";
+      const user = await PlayReviewAccess.signIn(email.input.value, password.input.value).catch(() => null);
+      if (user) { this.onSignedIn(user); return; }
+      error.textContent = tr("account.reviewFailed"); submit.disabled = false;
+    })());
+    form.append(email.wrapper, password.wrapper, error, submit);
+    section.append(summary, form);
+    return section;
   }
 }

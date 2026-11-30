@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only with -PlumeoRewardDiagnostic=true (a test APK, never a bundle): the isolated diagnostic of Google's rewarded test video.
+     Its own task (never the app's), never in Recents, and it closes itself when done: it cannot come back on top of the app. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name=".RewardedDiagnosticActivity"
+            android:exported="true"
+            android:taskAffinity="com.lumeo.reader.rewarddiagnostic"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:label="Lumeo · diagnóstico de vídeo premiado"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+    </application>
+</manifest>

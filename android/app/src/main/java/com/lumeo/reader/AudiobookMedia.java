@@ -6,8 +6,9 @@ import android.net.Uri;
 
 import androidx.annotation.OptIn;
 import androidx.media3.common.util.UnstableApi;
-import androidx.media3.database.StandaloneDatabaseProvider;
+import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DataSpec;
+import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.ResolvingDataSource;
 import androidx.media3.datasource.cache.Cache;
@@ -34,6 +35,8 @@ import java.util.concurrent.ConcurrentHashMap;
 @OptIn(markerClass = UnstableApi.class)
 final class AudiobookMedia {
     private static SimpleCache cache;
+    private static String cacheOwner;
+    private static android.database.sqlite.SQLiteOpenHelper cacheDatabase;
     private static final Map<String, String> commonHeaders = new ConcurrentHashMap<>();
     /** Extra headers per Drive URL (a resource key belongs to one file). */
     private static final Map<String, Map<String, String>> fileHeaders = new ConcurrentHashMap<>();
@@ -41,9 +44,16 @@ final class AudiobookMedia {
     private AudiobookMedia() {}
 
     static synchronized Cache cache(Context context) {
+        String owner = AccountPrivateData.namespace();
+        if (cache != null && !owner.equals(cacheOwner)) throw new IllegalStateException("STOP_PREVIOUS_ACCOUNT_PLAYER_FIRST");
         if (cache == null) {
-            File directory = new File(context.getApplicationContext().getFilesDir(), "lumeo-audiobook-cache");
-            cache = new SimpleCache(directory, new NoOpCacheEvictor(), new StandaloneDatabaseProvider(context.getApplicationContext()));
+            // The library from before per-account storage keeps its cache, and with it what was already downloaded.
+            boolean legacy = AccountPrivateData.usesLegacyLibrary(context);
+            File directory = legacy ? new File(context.getApplicationContext().getFilesDir(), AccountPrivateData.LEGACY_CACHE_DIR)
+                : new File(AccountPrivateData.owned(context.getApplicationContext().getFilesDir(), owner), "audio-cache");
+            if (legacy) { androidx.media3.database.StandaloneDatabaseProvider provider = new androidx.media3.database.StandaloneDatabaseProvider(context.getApplicationContext()); cacheDatabase = provider; cache = new SimpleCache(directory, new NoOpCacheEvictor(), provider); }
+            else { AccountAudioDatabase provider = new AccountAudioDatabase(context.getApplicationContext(), owner); cacheDatabase = provider; cache = new SimpleCache(directory, new NoOpCacheEvictor(), provider); }
+            cacheOwner = owner;
         }
         return cache;
     }
@@ -52,6 +62,12 @@ final class AudiobookMedia {
         commonHeaders.clear();
         if (common != null) commonHeaders.putAll(common);
         if (perUrl != null) fileHeaders.putAll(perUrl);
+    }
+
+    /** What the player reads with: a file already on the device directly (never copied to the
+     *  cache a second time), and anything else through the Drive path below. */
+    static DataSource.Factory playerDataSourceFactory(Context context) {
+        return new DefaultDataSource.Factory(context.getApplicationContext(), dataSourceFactory(context));
     }
 
     /** Reads through the cache; on a miss, from Drive with the headers for that file. */
@@ -103,7 +119,12 @@ final class AudiobookMedia {
     }
 
     private static SharedPreferences positions(Context context) {
-        return context.getApplicationContext().getSharedPreferences("lumeo_audiobook_positions", Context.MODE_PRIVATE);
+        return context.getApplicationContext().getSharedPreferences(AccountPrivateData.usesLegacyLibrary(context) ? AccountPrivateData.LEGACY_POSITIONS : "lumeo_audiobook_positions_" + AccountPrivateData.namespace(), Context.MODE_PRIVATE);
+    }
+
+    static synchronized void releaseOwnedCache(String namespace) {
+        if (cache != null && namespace.equals(cacheOwner)) { cache.release(); cache = null; cacheOwner = null; if (cacheDatabase != null) { cacheDatabase.close(); cacheDatabase = null; } }
+        commonHeaders.clear(); fileHeaders.clear();
     }
 
     static DataSpec specFor(String uri, String key) {

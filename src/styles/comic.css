@@ -165,3 +165,6 @@
 /* Development only: an uncertain recognition is marked, never announced to readers. */
 .comic-bubble-layer--debug .comic-bubble[data-review="needs-review"] { outline: 2px solid #de651a; }
 @media (prefers-reduced-motion: reduce) { .comic-bubble { will-change: auto; } .comic-hint { display: none; } }
+/* Compact shelves: a collection's name is now its board's plate (book-physical.css), so its row no longer needs room for a heading. */
+.comic-genre-shelf .comic-shelf-row { margin-top: .35rem; }
+.comic-genre-shelf .comic-shelf-row:first-of-type { margin-top: 0; }

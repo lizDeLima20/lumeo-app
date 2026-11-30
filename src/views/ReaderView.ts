@@ -1,9 +1,15 @@
 import type { Book } from "../models/Book";
+import { copyText } from "../services/CopyText";
+import { alignReaderChrome } from "../reader/ReaderChromeAlignment";
 import { EpubReaderUnavailableError, ReaderFileMissingError, ReaderManager, type ReaderPageState } from "../reader/ReaderManager";
 import { PdfPasswordCancelledError } from "../reader/PdfReaderEngine";
 import { BaseView } from "./BaseView";
+import { MONETIZATION } from "../monetization/MonetizationConfig";
+import { ReaderAdSlot, freeSpaceBelow } from "../monetization/ReaderAdSlot";
 import { ReaderToolbar, type ReaderToolbarActions } from "./ReaderToolbar";
 import { ReflowReaderEngine } from "../reader/reflow/ReflowReaderEngine";
+import { SHARE_WORK_EVENT, announceReadingCompleted } from "../reader/ReadingProgressService";
+import { NativeNetworkDiagnostics } from "../services/NativeNetworkDiagnostics";
 import { PageTurnController } from "../reader/reflow/PageTurnController";
 import { PageSlideController } from "../reader/reflow/PageSlideController";
 import { PageVerticalController } from "../reader/reflow/PageVerticalController";
@@ -45,13 +51,15 @@ import{ReaderChromeController}from"../reader/premium/ReaderChromeController";imp
 import{ImagePageTurnAnimator,type ImageTurnDirection}from"../reader/image/ImagePageTurnAnimator";
 import{DesktopReaderStateMachine}from"../reader/desktop/DesktopReaderStateMachine";
 import{ReaderPomodoroView}from"./ReaderPomodoroView";import{ReaderDisplay}from"../services/ReaderDisplay";import{ReaderScreenAwake}from"../services/ReaderScreenAwake";import{AndroidReadingOptics,type ReadingOpticsProfile}from"../services/AndroidReadingOptics";import{ReadingDayTracker}from"../reader/pomodoro/ReadingDayTracker";import{PomodoroSettingsController}from"../reader/settings/PomodoroSettingsController";import{StorageService}from"../services/StorageService";import{FirstReadGreeting}from"../reader/premium/FirstReadGreeting";
-import { ReadingReviewRepository } from "../repositories/ReadingReviewRepository";
-import { ReadingReviewDialog } from "./ReadingReviewDialog";
 import type { TranslationKey } from "../i18n/I18nManager";
 
 const tr = (key: TranslationKey, parameters?: Readonly<Record<string, string | number>>): string => I18nManager.shared.t(key, parameters);
 
 export class ReaderView extends BaseView {
+  private readonly adSlot=new ReaderAdSlot(MONETIZATION.readerAdEvery.book,visible=>this.element?.classList.toggle("reader--ad-visible",visible),undefined,undefined,{forwardOnly:true});
+  /** Pages that keep the banner's band free below their text (by where they start): only the page the
+   *  banner is owed on, laid out shorter before it is turned to, so no line moves under the reader's eyes. */
+  private readonly adBands:{offset:number;height:number;pages:number}[]=[];
   private toolbar: ReaderToolbar | null = null;
   private canvas: HTMLCanvasElement | null = null;
   private stage: HTMLElement | null = null;
@@ -78,7 +86,6 @@ export class ReaderView extends BaseView {
   private readonly desktopState=new DesktopReaderStateMachine();
   private pomodoro:ReaderPomodoroView|null=null;private readonly readingDays=new ReadingDayTracker(new StorageService());
   private readonly firstReadGreeting=new FirstReadGreeting(new StorageService());
-  private readonly reviews: ReadingReviewRepository;
   private imageBook: Book | null = null;
   private completionSequence: HTMLElement | null = null;
   private completionClosing = false;
@@ -86,7 +93,8 @@ export class ReaderView extends BaseView {
   public constructor(private readonly bookId: string, private readonly manager: ReaderManager,
     private readonly globalTheme: "light" | "dark", private readonly onBack: () => void,
     private readonly onBookUpdated: (book: Book) => void, database:IndexedDbService, private readonly readerName?:string,
-    private readonly readerUserId?:string, private readonly reminderBooks: readonly Pick<Book, "id" | "title" | "author" | "cover">[] = []) { super();const highlightRepository=new HighlightRepository(database),bookmarkRepository=new BookmarkRepository(database);this.annotationRepository=new AnnotationRepository(database);this.highlights=new HighlightManager(highlightRepository,readerUserId);this.annotations=new AnnotationManager(this.annotationRepository,readerUserId);this.bookmarks=new BookmarkManager(bookmarkRepository);this.notebookService=new StudyNotebookService(highlightRepository,this.annotationRepository,bookmarkRepository);this.lookup=new StudyLookupManager(new StudyLookupCacheRepository(database));this.chapterStudyController=new ChapterStudyController(new ChapterStudySheetService(new ChapterStudySheetRepository(database)),"current",bookId);this.reviews=new ReadingReviewRepository(database); }
+    /** The account that reads: its highlights and notes. */
+    readerUserId?:string, private readonly reminderBooks: readonly Pick<Book, "id" | "title" | "author" | "cover">[] = []) { super();const highlightRepository=new HighlightRepository(database),bookmarkRepository=new BookmarkRepository(database);this.annotationRepository=new AnnotationRepository(database);this.highlights=new HighlightManager(highlightRepository,readerUserId);this.annotations=new AnnotationManager(this.annotationRepository,readerUserId);this.bookmarks=new BookmarkManager(bookmarkRepository);this.notebookService=new StudyNotebookService(highlightRepository,this.annotationRepository,bookmarkRepository);this.lookup=new StudyLookupManager(new StudyLookupCacheRepository(database));this.chapterStudyController=new ChapterStudyController(new ChapterStudySheetService(new ChapterStudySheetRepository(database)),"current",bookId); }
 
   public render(): HTMLElement {
     const reader = this.createElement("section", "reader reader--controls-visible"); reader.dataset.readerTheme = this.globalTheme; reader.lang=this.i18n.locale;
@@ -98,14 +106,14 @@ export class ReaderView extends BaseView {
     this.canvas.hidden = true;
     const loading = this.createElement("div", "reader-loading", this.i18n.t("reader.loading")); loading.setAttribute("role", "status");
     this.stage.append(this.canvas, loading, this.tapZones()); reader.append(this.stage);
-    this.chrome=new ReaderChromeController(state=>{reader.classList.toggle("reader--controls-visible",state.visible);reader.classList.toggle("reader--focus-mode",state.focusMode);this.progressBar?.setVisible(state.progressVisible);});this.progressBar=new ReaderProgressBar();reader.append(this.progressBar.render());
+    this.stage.addEventListener("pointerdown",()=>this.adSlot.clear(),{capture:true,passive:true});this.adSlot.controlsChanged(true);this.chrome=new ReaderChromeController(state=>{this.adSlot.controlsChanged(state.visible);reader.classList.toggle("reader--controls-visible",state.visible);reader.classList.toggle("reader--focus-mode",state.focusMode);this.progressBar?.setVisible(state.progressVisible);});this.progressBar=new ReaderProgressBar();reader.append(this.progressBar.render());
     document.body.classList.add("reader-mode"); void ReaderScreenAwake.keep(); this.stopLocaleWatch=this.i18n.subscribe(locale=>{this.element?.setAttribute("lang",locale);this.settingsPanel?.refresh();}); queueMicrotask(() => void this.initialize()); return reader;
   }
 
   public override unmount(): void {
     window.clearTimeout(this.controlsTimer); window.clearTimeout(this.resizeTimer);
     document.removeEventListener("keydown", this.handleKeydown); window.removeEventListener("resize", this.handleResize);
-    this.stopLocaleWatch();this.stopLocaleWatch=()=>undefined;this.chrome?.destroy();this.pomodoro?.destroy();this.pomodoro=null;void AndroidReadingOptics.stop();void ReaderDisplay.restore();void ReaderScreenAwake.release();document.body.classList.remove("reader-mode");this.notebookView?.destroy();this.chapterStudyView?.destroy();this.turnController?.unbind();this.desktopView?.destroy();void this.reflow?.close();void this.manager.close(); super.unmount();
+    this.adSlot.destroy();this.stopLocaleWatch();this.stopLocaleWatch=()=>undefined;this.chrome?.destroy();this.pomodoro?.destroy();this.pomodoro=null;void AndroidReadingOptics.stop();void ReaderDisplay.restore();void ReaderScreenAwake.release();document.body.classList.remove("reader-mode");this.notebookView?.destroy();this.chapterStudyView?.destroy();this.turnController?.unbind();this.desktopView?.destroy();void this.reflow?.close();void this.manager.close(); super.unmount();
   }
 
   private async initialize(): Promise<void> {
@@ -116,7 +124,7 @@ export class ReaderView extends BaseView {
       if(typeof document!=="undefined"&&document.fonts){await this.loadReadingFont();await document.fonts.ready;}const cover={title:source.book.title,author:source.book.author,image:source.book.cover||undefined};
       if(source.lima){this.limaDocument=source.lima;const engine=new LimaReaderEngine(),saved=source.progress?.currentLocation?.match(/^lima:([^:]+):(\d+)$/);engine.open(source.lima,this.paginationMetrics(),saved?.[1]?{blockId:saved[1],offset:Number(saved[2]??0)}:undefined,cover,!hasStartedReading);reflow=engine;}
       else{if(source.book.fileType==="epub")throw new EpubReaderUnavailableError(tr("readerView.epubPreparing"));const engine=new ReflowReaderEngine(),logical=source.progress?.currentLocation?.startsWith("logical:")?Number(source.progress.currentLocation.slice(8)):0;type=await engine.open(source.blob,this.paginationMetrics(),logical,cover,!hasStartedReading);reflow=engine;}
-      if(type!=="IMAGE_BASED"){await this.manager.saveDocumentCapability(source.book,{documentMode:type==="MIXED"?"mixed":"native",textCapability:type==="MIXED"?"partial":"full",limaCapability:type==="MIXED"?"limited":"full"});this.reflow=reflow;this.reflowBook=source.book;await this.highlights.restore(source.book.id);this.mountReflow(source.book.title);this.remeasure();this.reflow.repaginate(this.paginationMetrics());
+      NativeNetworkDiagnostics.log("READER_OPEN",{format:source.book.fileType,lima:Boolean(source.lima),mode:source.lima?"lima":type});if(type!=="IMAGE_BASED"){await this.manager.saveDocumentCapability(source.book,{documentMode:type==="MIXED"?"mixed":"native",textCapability:type==="MIXED"?"partial":"full",limaCapability:type==="MIXED"?"limited":"full"});this.reflow=reflow;this.reflowBook=source.book;await this.highlights.restore(source.book.id);this.mountReflow(source.book.title);this.remeasure();this.reflow.repaginate(this.paginationMetrics());
         /* The cover counts as page 1, so a save made on the cover or on the first page stores
          * a few tenths of a percent: shown as 0% on the shelf, yet it skipped the closed book.
          * Nothing past the first page has been read, so the book opens closed on its cover. */
@@ -147,7 +155,25 @@ export class ReaderView extends BaseView {
    *  so the three call sites cannot answer it differently. renderReflow() already runs
    *  again on resize, so crossing the breakpoint re-lays the reader out. */
   private wantsSpread():boolean{return this.manager.settings.preferencesService.preferences.pageLayout==="double"&&new ReaderLayoutPolicy().spreadFits(window);}
-  private renderReflow():void{this.renderReflowPages();this.guardOverflow();}
+  private alignChrome():void{if(this.element&&this.stage)alignReaderChrome(this.element,this.stage);}
+  private renderReflow():void{this.renderReflowPages();this.guardOverflow();this.alignChrome();if(this.reflow&&this.stage){const stage=this.stage;this.adSlot.pageShown(this.reflow.currentPageNumber,()=>this.freeBelowReflow(stage),this.wantsSpread()?2:1);if(this.reserveAdBand()){this.renderReflowPages();this.guardOverflow();this.alignChrome();}}}
+  /** The banner is owed on the next page (or spread): lay that page out with the band free before it is
+   *  turned to. The pages up to the one on screen do not change; what no longer fits moves on. */
+  private reserveAdBand():boolean{
+    if(!this.reflow)return false;
+    const spread=this.wantsSpread(),step=spread?2:1,current=this.reflow.currentPage;
+    // This page is the one with the band, still waiting for the controls to go: nothing more to keep free.
+    if(this.adSlot.dueNow&&current&&this.adBands.some(band=>band.offset===current.startOffset))return false;
+    if(!this.adSlot.bandHeight||!this.adSlot.dueAfter(step))return false;const height=this.adBandHeight(this.paginationMetrics().content?.height??this.stage?.clientHeight??window.innerHeight);
+    const next=this.reflow.pageAt((spread?this.currentPage:this.reflow.currentPageNumber)+step);
+    if(!next||next.cover||this.adBands.some(band=>band.offset===next.startOffset))return false;
+    this.adBands.push({offset:next.startOffset,height,pages:step});this.reflow.repaginate(this.paginationMetrics());return true;}
+  /** Free px below a book's text: one page's lines, or the whole open book of a spread (the paper is drawn to its edge). */
+  /** The band kept free on the banner's page: the banner's real height (Google's adaptive banner for
+   *  this width) and a small gap. The page's own bottom padding already holds the Android navigation
+   *  bar, so nothing is guessed and no line is cut. */
+  private adBandHeight(_pageHeight:number):number{return Math.round(this.adSlot.bandHeight+8);}
+  private freeBelowReflow(stage:HTMLElement):number{const book=stage.querySelector(".open-book-layout");if(book){const pages=[...book.querySelectorAll(":scope>:is(.open-book-page--left,.open-book-page--right):not(.open-book-page--verso)")];return pages.length?Math.min(...pages.map(page=>freeSpaceBelow(page,".open-book-page__number,.page-turn-verso,.page-turn-curl,.page-turn-flexible"))):0;}return freeSpaceBelow(stage.querySelector(".reflow-sheet--current"),".reflow-sheet__number,.page-turn-verso");}
   /** Last line of defence against type spilling off a page. If a visible page still
    *  overflows - a font that loaded late, a highlight that widened a line - the page box is
    *  shaved by one line and the book is cut again, keeping the reading position. Bounded,
@@ -162,7 +188,10 @@ export class ReaderView extends BaseView {
     /* Every sheet window() returns is fully built up front - before/current/after - so the
      * leaf the reader is about to see is already rendered underneath whichever animation
      * reveals it, curl, slide or vertical scroll alike. */
-    this.reflow.window().forEach(page=>{const relation=page.index+1<current?"before":page.index+1===current?"current":"after";const sheet=this.createElement("article",`reflow-sheet${page.cover?" reflow-sheet--cover":""} reflow-sheet--${relation}`);sheet.dataset.page=String(page.index+1);if(page.cover)sheet.append(this.renderCover(page.cover));else{page.paragraphs.forEach(paragraph=>sheet.append(this.renderParagraph(paragraph)));sheet.append(this.reflowPageNumber(page));if(page.index+1===current)sheet.append(this.reflowVerso(this.reflow!.pageAt(current+1)));}host.append(sheet);});this.bindSelection(host);
+    this.reflow.window().forEach(page=>{const relation=page.index+1<current?"before":page.index+1===current?"current":"after";const sheet=this.createElement("article",`reflow-sheet${page.cover?" reflow-sheet--cover":""} reflow-sheet--${relation}`);sheet.dataset.page=String(page.index+1);if(page.cover)sheet.append(this.renderCover(page.cover));else{page.paragraphs.forEach(paragraph=>sheet.append(this.renderParagraph(paragraph)));sheet.append(this.reflowPageNumber(page));if(page.index+1===current)sheet.append(this.reflowVerso(this.reflow!.pageAt(current+1)));}host.append(sheet);});
+    /* On the last page nothing lay underneath: turning it revealed the empty stage - the blank page seen
+     * for a moment before "Leitura concluída". The closing leaf is now there, the same paper and words. */
+    if(current===this.reflow.totalPages&&this.reflowBook){const end=this.createElement("article","reflow-sheet reflow-sheet--after reflow-sheet--end");end.setAttribute("aria-hidden","true");end.append(this.createElement("h2","reader-completion-done__title",this.i18n.t("reader.completion.title")),this.createElement("p","reader-completion-done__text",this.i18n.t("reader.completion.text",{title:this.reflowBook.title})));host.append(end);}this.bindSelection(host);
     const active=host.querySelector<HTMLElement>(".reflow-sheet--current");const animation=this.manager.settings.settings.animation;
     if(active&&animation==="page-turn"){this.turnController=new PageTurnController(active,()=>void this.next(),()=>void this.previous());this.turnController.bind();}
     else if(active&&animation==="slide"){this.turnController=new PageSlideController(host,()=>void this.next(),()=>void this.previous());this.turnController.bind();}
@@ -202,17 +231,19 @@ export class ReaderView extends BaseView {
     const back = this.createElement("div", "reader-completion-back");
     back.setAttribute("aria-hidden", "true");
     const finalPage = this.createElement("div", "reader-completion-page");
-    if (this.readerUserId) {
-      finalPage.append(new ReadingReviewDialog(async (rating, comment) => {
-        await this.reviews.save({ userId:this.readerUserId!, bookId:book.id, rating, comment:comment || undefined });
-        // App-level persistence mirrors review metadata to the current account.
-        this.onBookUpdated(book);
-      }).renderEmbedded(() => this.closeCompletionSequence()));
-    } else {
-      const closing = this.createElement("button", "reader-completion-close", this.i18n.t("ui.common.close"));
-      closing.type = "button"; closing.addEventListener("click", () => this.closeCompletionSequence());
-      finalPage.append(closing);
-    }
+    // No rating of Lumeo's own any more: once the reader closes, Google Play's review sheet is asked
+    // (In-App Review, Google decides) and sharing is offered after it - see ShareInvite.
+    const done = this.createElement("div", "reader-completion-done");
+    const title = this.createElement("h2", "reader-completion-done__title", this.i18n.t("reader.completion.title"));
+    const text = this.createElement("p", "reader-completion-done__text", this.i18n.t("reader.completion.text", { title: book.title }));
+    const closing = this.createElement("button", "reader-completion-close", this.i18n.t("ui.common.close"));
+    closing.type = "button"; closing.addEventListener("click", () => this.closeCompletionSequence());
+    // Sharing is always at hand here, whatever the invitation's own rules (30/180 days) say.
+    const share = this.createElement("button", "reader-completion-share", this.i18n.t("reader.completion.share"));
+    share.type = "button"; share.addEventListener("click", () => globalThis.dispatchEvent?.(new CustomEvent(SHARE_WORK_EVENT, { detail: { bookId: book.id } })));
+    done.append(title, text, closing, share); finalPage.append(done);
+    // Completed - also when this book had been finished before (re-read): the invitation is due.
+    announceReadingCompleted(book.id);
     closingBook.append(back, finalPage); sequence.append(closingBook); this.stage.append(sequence);
     this.completionSequence = sequence;
     sequence.querySelector<HTMLElement>("button, textarea")?.focus();
@@ -248,11 +279,12 @@ export class ReaderView extends BaseView {
   private onPageRendered(state: ReaderPageState): void {
     this.currentPage = state.currentPage; this.totalPages = state.totalPages; this.imageBook = state.book; this.onBookUpdated(state.book);
     this.toolbar?.update(state.currentPage, state.totalPages, this.manager.settings.settings.zoom);
-    this.updateProgress();
+    this.updateProgress(); this.alignChrome();
     if (state.reason === "next") void this.pomodoro?.pagesViewed(this.bookId, [state.currentPage]);
     if (this.imageTurnDirection && this.manager.settings.settings.animation === "page-turn" && this.canvas) this.imageTurnAnimator.play(this.canvas, this.imageTurnDirection, this.imageTurnSnapshot);
     else if (state.reason !== "initial") this.animatePage(state.reason === "previous" ? "previous" : "next");
     this.imageTurnDirection = null; this.imageTurnSnapshot = null; this.showControls();
+    this.adSlot.pageShown(state.currentPage, () => this.canvas ? Math.max(0, window.innerHeight - this.canvas.getBoundingClientRect().bottom) : 0);
   }
 
   private tapZones(): HTMLElement {
@@ -276,9 +308,12 @@ export class ReaderView extends BaseView {
       const moved=this.reflow.next();if(moved){this.renderReflow();void this.pomodoro?.pagesViewed(this.bookId,[this.reflow.currentPageNumber]);await this.saveReflow(this.reflow.currentPageNumber===this.reflow.totalPages);}return;
     }
     if(this.manager.navigation&&this.manager.navigation.currentPage>=this.manager.navigation.totalPages){await this.beginCompletionSequence();return;}
+    // A scanned or fixed page owed the banner is drawn a little smaller, whole, above the band.
+    const band=this.adSlot.dueAfter(1);this.element?.classList.toggle("reader--ad-band",band);
+    if(band)this.element?.style.setProperty("--lumeo-reader-ad-band",`${this.adBandHeight(this.stage?.clientHeight??window.innerHeight)}px`);
     this.prepareImageTurn("next");await this.manager.navigation?.nextPage();
   }
-  private async previous(): Promise<void> { if(this.reflow){if(this.wantsSpread()){const navigation=new OpenBookNavigationController(this.reflow.totalPages+1);await this.moveDesktop(navigation.previous(this.desktopPosition()));return;}if(this.reflow.previous()){this.renderReflow();await this.saveReflow();}return;}this.prepareImageTurn("previous");await this.manager.navigation?.previousPage(); }
+  private async previous(): Promise<void> { if(this.reflow){if(this.wantsSpread()){const navigation=new OpenBookNavigationController(this.reflow.totalPages+1);await this.moveDesktop(navigation.previous(this.desktopPosition()));return;}if(this.reflow.previous()){this.renderReflow();await this.saveReflow();}return;}this.element?.classList.remove("reader--ad-band");this.prepareImageTurn("previous");await this.manager.navigation?.previousPage(); }
   private handleSwipe(event: TouchEvent): void {
     const touch = event.changedTouches[0]; if (!touch) return;
     const deltaX = touch.clientX - this.touchStartX; const deltaY = touch.clientY - this.touchStartY;
@@ -291,7 +326,7 @@ export class ReaderView extends BaseView {
    *  wide screen, the whole sheet on a phone - with words measured in the real font.
    *  The estimate remains only for when nothing is laid out yet. */
   private fitSafety=0;private fitAttempts=0;
-  private paginationMetrics():PaginationMetrics{const settings=this.manager.settings.settings;const base={width:Math.min(this.stage?.clientWidth??window.innerWidth,settings.readingWidth+settings.margins*2),height:this.stage?.clientHeight??window.innerHeight,fontSize:settings.fontSize,lineHeight:settings.lineHeight,margin:settings.margins};const measured=this.element?PageBoxMeasure.measure(this.element,this.wantsSpread(),this.fitSafety):null;return measured?{...base,...measured}:base;}
+  private paginationMetrics():PaginationMetrics{const settings=this.manager.settings.settings;const base={width:Math.min(this.stage?.clientWidth??window.innerWidth,settings.readingWidth+settings.margins*2),height:this.stage?.clientHeight??window.innerHeight,fontSize:settings.fontSize,lineHeight:settings.lineHeight,margin:settings.margins};const measured=this.element?PageBoxMeasure.measure(this.element,this.wantsSpread(),this.fitSafety):null;return {...(measured?{...base,...measured}:base),reserves:this.adBands};}
   private remeasure():void{this.fitSafety=0;this.fitAttempts=0;}
   private async updateReflow(settings:Parameters<ReaderManager["settings"]["updateReflow"]>[0]):Promise<void>{await this.manager.settings.updateReflow(settings);if(settings.textColor&&this.element)this.element.style.setProperty("--reader-custom-ink",settings.textColor);if(!this.reflow)return;this.applyReflowStyles();this.remeasure();this.reflow.repaginate(this.paginationMetrics());this.renderReflow();await this.saveReflow();}
   private applyReflowStyles():void{if(!this.element)return;const settings=this.manager.settings.settings;this.element.dataset.paper=this.manager.settings.preferencesService.preferences.paperTheme;this.element.dataset.animation=settings.animation;this.element.style.setProperty("--reflow-font-size",`${settings.fontSize}px`);this.element.style.setProperty("--reflow-font-weight",String(settings.fontWeight));this.element.style.setProperty("--reflow-line-height",String(settings.lineHeight));this.element.style.setProperty("--reflow-paragraph-gap",`${settings.paragraphSpacing}em`);this.element.style.setProperty("--reflow-margin",`${settings.margins}px`);this.element.style.setProperty("--reflow-width",`${settings.readingWidth}px`);this.element.style.setProperty("--reflow-align",settings.alignment);this.element.dataset.font=settings.fontFamily;}
@@ -361,7 +396,9 @@ export class ReaderView extends BaseView {
   }
   private async createHighlight(color:HighlightColor):Promise<Highlight|null>{if(!this.selectedAnchor||!this.reflowBook)return null;const value=await this.highlights.create(this.reflowBook.id,this.selectedAnchor,color);StudyEventBus.shared.publish({bookId:this.reflowBook.id,type:"created"});this.selectedAnchor=null;this.selections.clear();this.renderReflow();return value;}
   private async createAnnotation():Promise<void>{const anchor=this.selectedAnchor,book=this.reflowBook;if(!anchor||!book)return;const input=this.createElement("input","input") as HTMLInputElement;input.placeholder=tr("readerView.notePrompt");this.showDialog(tr("readerView.addNote"),input,tr("readerView.save"),async()=>{const text=input.value.trim();if(!text)return;const highlight=await this.highlights.create(book.id,anchor,"yellow");await this.annotations.create(book.id,highlight.id,text);StudyEventBus.shared.publish({bookId:book.id,type:"created"});this.selectedAnchor=null;this.selections.clear();this.renderReflow();});}
-  private async copySelection():Promise<void>{if(!this.selectedAnchor)return;try{await navigator.clipboard.writeText(this.selectedAnchor.selectedText);}catch{const area=document.createElement("textarea");area.value=this.selectedAnchor.selectedText;document.body.append(area);area.select();document.execCommand("copy");area.remove();}this.selections.clear();}
+  /** Android's WebView may refuse the Clipboard API or never answer it: copyText falls back in time, and the reader says whether the text was copied. */
+  private async copySelection():Promise<void>{if(!this.selectedAnchor)return;const copied=await copyText(this.selectedAnchor.selectedText);this.selections.clear();this.showHint(copied?"reader.copied":"reader.copyFailed");}
+  private showHint(key:"reader.copied"|"reader.copyFailed"|"reader.notebookNoText"):void{if(!this.element)return;const hint=this.createElement("p","reader-resume-hint",this.i18n.t(key));hint.setAttribute("role","status");this.element.append(hint);window.setTimeout(()=>hint.remove(),2200);}
   private async bookmarkSelection():Promise<void>{if(!this.selectedAnchor||!this.reflowBook||!this.reflow)return;const page=this.anchors.pageFor({paragraphId:this.selectedAnchor.blockId,textOffset:this.selectedAnchor.startOffset,logicalOffset:0},this.reflow.allPages);this.reflow.goTo(page);await this.bookmarks.create(this.reflowBook.id,{paragraphId:this.selectedAnchor.blockId,textOffset:this.selectedAnchor.startOffset,logicalOffset:this.reflow.readingAnchor.logicalOffset},this.selectedAnchor.selectedText.slice(0,60));StudyEventBus.shared.publish({bookId:this.reflowBook.id,type:"created"});this.selections.clear();}
   private selectParagraph(root:HTMLElement):void{const anchor=this.selections.paragraph(root);if(!anchor)return;this.selectedAnchor=anchor;const block=root.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(anchor.blockId)}"]`);if(block){const range=document.createRange();range.selectNodeContents(block);const selection=window.getSelection();selection?.removeAllRanges();selection?.addRange(range);}}
   private async createBookmark():Promise<void>{if(!this.reflow||!this.reflowBook)return;await this.bookmarks.create(this.reflowBook.id,this.reflow.readingAnchor,tr("readerView.pageN", { page: this.reflow.currentPageNumber }));StudyEventBus.shared.publish({bookId:this.reflowBook.id,type:"created"});}
@@ -377,7 +414,7 @@ export class ReaderView extends BaseView {
   private updateCurrentChapter():void{if(!this.limaDocument)return;const anchor=this.currentLimaAnchor(),block=this.limaDocument.blocks.find(value=>value.id===anchor.blockId),chapter=this.limaDocument.chapters.find(value=>value.id===block?.chapterId);this.toolbar?.setChapter(chapter?.title.trim()||this.limaDocument.metadata.title);}
   private currentChapter(){if(!this.limaDocument)return null;const block=this.limaDocument.blocks.find(value=>value.id===this.currentLimaAnchor().blockId);return this.limaDocument.chapters.find(value=>value.id===block?.chapterId)??null;}
   private async addSelectionToSheet():Promise<void>{const selected=this.selectedAnchor,chapter=this.currentChapter();if(!selected||!chapter||!this.chapterStudyView)return;await this.chapterStudyView.open(chapter);const choice=window.prompt(tr("readerView.addAs"),"1");const kind=choice==="2"?"question":choice==="3"?"doubt":"topic";this.chapterStudyView.addSelection(kind,{blockId:selected.blockId,offset:selected.startOffset},selected.selectedText);this.selections.clear();}
-  private toggleNotebook():void{if(!this.notebookView)return;if(this.notebookView.isOpen)this.notebookView.close();else void this.notebookView.open();}
+  private toggleNotebook():void{if(!this.notebookView){/* A scanned PDF has no text to mark: the Caderno says so instead of doing nothing. */this.showHint("reader.notebookNoText");return;}if(this.notebookView.isOpen)this.notebookView.close();else void this.notebookView.open();}
   private navigateNotebookEntry(entry:StudyEntry):void{this.notebookView?.close();this.navigateToAnchor(entry.anchor,entry.selectedText);}
   private async editNotebookEntry(entry:StudyEntry):Promise<void>{const annotation=await this.annotationRepository.get(entry.sourceId);if(!annotation)return;const input=this.createElement("input","input")as HTMLInputElement;input.value=annotation.text;input.placeholder=tr("readerView.notePrompt");this.showDialog(tr("readerView.editNote"),input,tr("readerView.save"),async()=>{if(input.value.trim()){await this.annotations.edit(annotation,input.value);StudyEventBus.shared.publish({bookId:entry.bookId,type:"updated"});}});}
   private async deleteNotebookEntry(entry:StudyEntry):Promise<void>{await this.removeStudyItem(entry.type,entry.sourceId);}

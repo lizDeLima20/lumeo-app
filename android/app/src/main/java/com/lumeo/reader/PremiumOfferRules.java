@@ -26,6 +26,47 @@ final class PremiumOfferRules {
         } catch (Exception error) { return ""; }
     }
 
+    /** Same as the server's hashToken(): sha256 of the purchase token, in hex. */
+    static String tokenHash(String token) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder();
+            for (byte b : digest) hex.append(String.format("%02x", b));
+            return hex.toString();
+        } catch (Exception error) { return ""; }
+    }
+
+    static final long OFFLINE_GRACE_MS = 7L * 24 * 60 * 60 * 1000;
+
+    /**
+     * Until when a subscription the server last confirmed keeps Premium after its date while the
+     * server cannot be reached: up to 7 days, and only if Google Play on this phone still shows
+     * that same purchase (by its hash), acknowledged and renewing. 0 when not. It never starts
+     * Premium: only a purchase the server already confirmed can be carried over an outage.
+     */
+    static long graceUntil(long expiresAt, long now, boolean sameRenewingPurchaseOnDevice) {
+        if (!sameRenewingPurchaseOnDevice || expiresAt <= 0 || now < expiresAt) return 0;
+        long until = expiresAt + OFFLINE_GRACE_MS;
+        return now < until ? until : 0;
+    }
+
+    /** The server's dates ("2027-10-31T12:00:00.000Z"), on every Android version. 0 when not one. */
+    static long parseIso(String value) {
+        if (value == null) return 0;
+        try {
+            java.text.SimpleDateFormat format = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US);
+            format.setTimeZone(java.util.TimeZone.getTimeZone("UTC")); format.setLenient(false);
+            java.util.Date date = format.parse(value);
+            return date == null ? 0 : date.getTime();
+        } catch (Exception error) { return 0; }
+    }
+
+    static String isoOf(long millis) {
+        java.text.SimpleDateFormat format = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US);
+        format.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+        return format.format(new java.util.Date(millis));
+    }
+
     /** The last answer kept for offline use counts only for the account it was given to. */
     static boolean cacheBelongsTo(String cachedUid, String uid) {
         return uid != null && uid.equals(cachedUid);

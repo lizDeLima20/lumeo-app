@@ -34,3 +34,11 @@
 @keyframes reader-completion-arrive{from{opacity:0;transform:translateX(4%)}to{opacity:1;transform:none}}
 @keyframes reader-completion-close{to{opacity:0;transform:scaleX(.04) translateX(45%);transform-origin:right center}}
 @media(max-width:48rem){.reader-completion-sequence{align-items:end;padding:.7rem}.reader-completion-book{grid-template-columns:2.25rem minmax(0,1fr);width:min(100%,31rem);min-height:0}.reader-completion-back{min-height:28rem}.reader-completion-page{min-height:28rem;padding:1.1rem}.reading-review-dialog--embedded{gap:.65rem}.reading-review-dialog--embedded textarea{min-height:4.5rem}.reading-review-dialog--embedded .reading-review-actions{gap:.35rem}.reading-review-dialog--embedded .reading-review-actions button{padding:.42rem .6rem}}
+
+/* The final leaf: "Leitura concluída" and Close. The rating is Google Play's own sheet, asked after the reader closes. */
+.reader-completion-done { display: grid; justify-items: center; gap: .8rem; max-width: 20rem; margin: auto; padding: 1.5rem 1.25rem; text-align: center; }
+.reader-completion-done__title { margin: 0; font-size: 1.3rem; line-height: 1.25; }
+.reader-completion-done__text { margin: 0; color: var(--reader-muted, var(--color-muted)); line-height: 1.45; overflow-wrap: anywhere; }
+/* "Compartilhar esta leitura": discreet, under Close - always at hand, whatever the invitation's own rules. */
+.reader-completion-share { min-height: 2.6rem; border: 1px solid rgba(109, 67, 40, .45); border-radius: .35rem; color: #6d4328; background: transparent; padding: .5rem 1rem; font-weight: 700; }
+.reader-completion-share:hover { background: rgba(109, 67, 40, .08); }

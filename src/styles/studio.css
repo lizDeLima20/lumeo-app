@@ -1,0 +1,133 @@
+/* Estúdio Lumeo: the entry on Início, the hub, the book and comic editors and the AI box.
+   Only the app's colour tokens are used, so the light and dark themes follow by themselves. */
+
+/* Início: the Studio card under "Minha biblioteca". */
+.home-studio { z-index: 1; display: grid; gap: .75rem; width: min(100%, 26rem); box-sizing: border-box; padding: .95rem 1rem 1rem; border: 1px solid color-mix(in srgb, var(--color-primary) 36%, var(--color-border)); border-radius: var(--radius-md); background: linear-gradient(145deg, color-mix(in srgb, var(--color-surface) 90%, var(--color-primary) 10%), var(--color-surface)); box-shadow: 0 .6rem 1.4rem rgba(0,0,0,.08); }
+.home-studio__heading { display: grid; gap: .2rem; justify-items: center; padding: 0; border: 0; color: var(--color-text); background: transparent; text-align: center; }
+.home-studio__title { font-family: Georgia, serif; font-size: clamp(1.05rem, 4.6vw, 1.25rem); line-height: 1.2; overflow-wrap: anywhere; }
+.home-studio__actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; }
+.home-studio__actions .button { min-width: 0; padding-inline: .6rem; font-size: .9rem; line-height: 1.2; overflow-wrap: anywhere; }
+
+/* The hub. */
+.studio-view { display: grid; gap: 1.1rem; width: min(100%, 46rem); min-width: 0; box-sizing: border-box; margin: 1.25rem auto 5rem; padding-inline: clamp(.9rem, 4vw, 1.4rem); }
+.studio-view__back, .studio-editor__back { justify-self: start; font-weight: 700; }
+/* Text buttons of the Studio: the primary colour on no background, in both themes. */
+.studio-view .link-button { min-height: 2.4rem; padding: .3rem .1rem; border: 0; color: var(--color-primary); background: transparent; }
+.studio-view__head { display: grid; gap: .35rem; }
+.studio-view__title { margin: 0; font-size: clamp(1.8rem, 7vw, 2.6rem); line-height: 1.05; letter-spacing: -.03em; }
+.studio-view__subtitle { margin: 0; overflow-wrap: anywhere; }
+.studio-view__empty { color: var(--color-muted); }
+.studio-view__create { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; }
+.studio-card { display: grid; gap: .35rem; align-content: start; justify-items: start; min-width: 0; padding: 1rem; border: 1px solid color-mix(in srgb, var(--color-primary) 34%, var(--color-border)); border-radius: var(--radius-md); color: var(--color-text); background: linear-gradient(150deg, color-mix(in srgb, var(--color-surface) 86%, var(--color-primary) 14%), var(--color-surface)); text-align: left; box-shadow: 0 .5rem 1.2rem rgba(0,0,0,.08); }
+.studio-card:active { transform: translateY(1px); }
+.studio-card__icon { font-size: 1.7rem; line-height: 1; }
+.studio-card__title { font-size: 1.02rem; line-height: 1.2; overflow-wrap: anywhere; }
+.studio-card__help { color: var(--color-muted); font-size: .85rem; line-height: 1.35; overflow-wrap: anywhere; }
+.studio-view__ai { display: grid; gap: .4rem; justify-items: start; }
+.studio-projects { display: grid; gap: .6rem; min-width: 0; }
+.studio-projects__title { margin: 0; font-size: 1.1rem; }
+.studio-projects__list { display: grid; gap: .5rem; margin: 0; padding: 0; list-style: none; }
+.studio-project { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .5rem; padding: .35rem .4rem .35rem .2rem; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface); }
+.studio-project__open { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .1rem .6rem; align-items: center; min-width: 0; padding: .45rem .6rem; border: 0; color: var(--color-text); background: transparent; text-align: left; }
+.studio-project__kind { grid-row: span 2; padding: .2rem .5rem; border-radius: 999px; color: var(--color-primary-dark); background: var(--color-primary-soft); font-size: .72rem; font-weight: 800; }
+/* Long names get two lines, then an ellipsis; the whole name is in the editor. */
+.studio-project__title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; line-height: 1.25; }
+.studio-project__date { color: var(--color-muted); font-size: .78rem; }
+
+.studio-round-button { display: grid; flex: 0 0 auto; width: 2.5rem; height: 2.5rem; place-items: center; padding: 0; border: 1px solid var(--color-border); border-radius: 50%; color: var(--color-text); background: color-mix(in srgb, var(--color-text) 6%, var(--color-surface)); font-size: 1.15rem; font-weight: 800; line-height: 1; }
+.studio-round-button:disabled { opacity: .35; }
+
+/* Fields shared by the editors and the dialog. */
+.studio-field { display: grid; gap: .3rem; min-width: 0; }
+.studio-field__label { color: var(--color-muted); font-size: .8rem; font-weight: 700; }
+.studio-view .input, .studio-ai-dialog .input { width: 100%; min-width: 0; box-sizing: border-box; color: var(--color-text); font: inherit; }
+.studio-view textarea.input { resize: vertical; line-height: 1.5; }
+
+/* Both editors. */
+.studio-editor { display: grid; gap: 1rem; min-width: 0; }
+.studio-editor__bar { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.studio-editor__saved { color: var(--color-muted); font-size: .8rem; }
+.studio-editor__title { font-family: Georgia, serif; font-size: 1.25rem; font-weight: 700; }
+.studio-editor__body { display: grid; gap: .8rem; min-width: 0; }
+
+.studio-tabs { display: flex; gap: .45rem; overflow-x: auto; padding-bottom: .2rem; scrollbar-width: none; }
+.studio-tabs::-webkit-scrollbar { display: none; }
+/* A row that scrolls sideways (a book can have many chapters); a long name ends in an ellipsis. */
+.studio-tabs { scroll-snap-type: x proximity; overscroll-behavior-inline: contain; }
+.studio-tabs__tab { display: -webkit-box; flex: 0 0 auto; max-width: 12rem; min-height: 2.4rem; padding: .4rem .85rem; overflow: hidden; border: 1px solid var(--color-border); border-radius: 999px; color: var(--color-text); background: var(--color-surface); font-weight: 700; -webkit-box-orient: vertical; -webkit-line-clamp: 1; line-clamp: 1; overflow-wrap: anywhere; scroll-snap-align: start; }
+.studio-tabs__tab[aria-current="true"] { border-color: var(--color-primary); color: var(--color-primary-contrast); background: var(--color-primary); }
+.studio-tabs__add { color: var(--color-primary); border-style: dashed; }
+
+.studio-book-editor__chapter-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .6rem; }
+.studio-book-editor__remove { min-height: 2.8rem; padding-inline: .8rem; font-size: .85rem; }
+.studio-book-editor__text { min-height: 52vh; font-family: Georgia, serif; font-size: 1.05rem; }
+.studio-book-editor__words { margin: -.3rem 0 0; color: var(--color-muted); font-size: .8rem; text-align: right; }
+
+.studio-comic-editor__pages { display: flex; align-items: center; justify-content: center; gap: .9rem; }
+.studio-comic-editor__counter { min-width: 8rem; font-weight: 750; text-align: center; }
+.studio-comic-editor__tools { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: end; gap: .6rem; }
+.studio-comic-editor__tools .button { min-width: 0; padding-inline: .75rem; font-size: .85rem; }
+.studio-comic-editor__soon { margin: 0; color: var(--color-muted); font-size: .8rem; text-align: center; }
+
+/* The page: its panels in the chosen layout, framed like a comic page. */
+.studio-comic-page { display: grid; gap: .55rem; padding: .55rem; border: 2px solid var(--color-text); border-radius: .35rem; background: color-mix(in srgb, var(--color-text) 4%, var(--color-surface)); }
+.studio-comic-page[data-layout="grid"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.studio-comic-page[data-layout="hero"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.studio-comic-page[data-layout="hero"] > :first-child { grid-column: 1 / -1; }
+.studio-comic-panel { display: grid; gap: .45rem; align-content: start; min-width: 0; padding: .6rem; border: 2px solid var(--color-text); border-radius: .2rem; background: var(--color-surface); }
+.studio-comic-panel__title { margin: 0; font-size: .78rem; letter-spacing: .06em; text-transform: uppercase; color: var(--color-muted); }
+.studio-comic-panel__balloons { display: grid; gap: .45rem; }
+.studio-comic-panel__add { justify-self: start; font-size: .85rem; font-weight: 700; }
+.studio-balloon { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .35rem; padding: .4rem; border: 1px solid var(--color-border); border-radius: 1rem; background: color-mix(in srgb, var(--color-primary) 6%, var(--color-surface)); }
+.studio-balloon[data-kind="thought"] { border-style: dashed; }
+.studio-balloon[data-kind="caption"] { border-radius: .2rem; background: color-mix(in srgb, #e9c46a 16%, var(--color-surface)); }
+.studio-balloon__text { grid-column: 1 / -1; }
+.studio-balloon__speaker[hidden] + .studio-balloon__remove { grid-column: 3; }
+.studio-balloon__remove { width: 2.2rem; height: 2.2rem; font-size: 1rem; }
+.studio-balloon .input { min-height: 2.4rem; padding: .45rem .6rem; font-size: .9rem; }
+
+/* The AI box. */
+.studio-assist { display: grid; gap: .65rem; min-width: 0; padding: .9rem; border: 1px solid color-mix(in srgb, var(--color-primary) 34%, var(--color-border)); border-radius: var(--radius-md); background: color-mix(in srgb, var(--color-surface) 92%, var(--color-primary) 8%); }
+.studio-assist__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+.studio-assist__title { margin: 0; font-size: 1rem; }
+.studio-assist__connection { max-width: 100%; min-height: 2.3rem; padding: .35rem .85rem; overflow: hidden; border: 1px solid var(--color-primary); border-radius: 999px; color: var(--color-primary); background: transparent; font-size: .85rem; font-weight: 750; text-overflow: ellipsis; white-space: nowrap; }
+.studio-assist__connection.is-connected { color: var(--color-primary-dark); background: var(--color-primary-soft); }
+.studio-assist__note, .studio-assist__status { margin: 0; color: var(--color-muted); font-size: .88rem; line-height: 1.45; overflow-wrap: anywhere; }
+.studio-assist__status:empty { display: none; }
+.studio-assist__actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.studio-assist__actions .button { flex: 1 1 10rem; min-width: 0; }
+.studio-assist__result { display: grid; gap: .6rem; }
+.studio-assist__preview { max-height: 22rem; margin: 0; padding: .75rem; overflow: auto; border: 1px dashed var(--color-primary); border-radius: var(--radius-sm); background: var(--color-surface); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* "Conectar sua IA". */
+.studio-ai-dialog__panel { gap: .8rem; }
+.studio-ai-dialog__title { margin: 0; font-size: 1.2rem; }
+.studio-ai-dialog__help, .studio-ai-dialog__privacy, .studio-ai-dialog__status { margin: 0; color: var(--color-muted); font-size: .86rem; line-height: 1.45; overflow-wrap: anywhere; }
+.studio-ai-dialog__status { color: var(--color-text); font-weight: 650; }
+.studio-ai-dialog__status:empty { display: none; }
+.studio-ai-dialog__account { display: grid; gap: .5rem; }
+.studio-ai-dialog__account[hidden] { display: none; }
+.studio-ai-dialog__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
+.studio-ai-dialog__actions .button { flex: 1 1 8rem; min-width: 0; }
+.studio-choice { display: flex; flex-wrap: wrap; gap: .45rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+.studio-choice > legend { width: 100%; margin-bottom: .3rem; padding: 0; }
+.studio-choice__option { display: inline-flex; flex: 1 1 9rem; align-items: center; gap: .45rem; min-width: 0; min-height: 2.6rem; padding: .4rem .7rem; box-sizing: border-box; border: 1px solid var(--color-border); border-radius: var(--radius-sm); color: var(--color-text); background: var(--color-surface); font-weight: 650; overflow-wrap: anywhere; }
+.studio-choice__option:has(input:checked) { border-color: var(--color-primary); background: var(--color-primary-soft); }
+.studio-choice__option input { accent-color: var(--color-primary); }
+
+/* Narrow phones: one column wherever two would squeeze the text. */
+@media (max-width: 26rem) {
+  .studio-view__create { grid-template-columns: minmax(0, 1fr); }
+  .studio-comic-editor__tools { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .studio-comic-editor__tools > .studio-field { grid-column: 1 / -1; }
+  .studio-comic-page[data-layout="grid"] { grid-template-columns: minmax(0, 1fr); }
+  .studio-balloon { grid-template-columns: minmax(0, 1fr) auto; }
+  .studio-balloon__kind { grid-column: 1; }
+  .studio-balloon__speaker { grid-column: 1 / -1; grid-row: 2; }
+  .studio-balloon__remove { grid-column: 2; grid-row: 1; }
+}
+/* Tablets: the comic page shows two panels side by side when the layout allows. */
+@media (min-width: 48rem) {
+  .studio-view { margin-top: 2rem; }
+  .studio-comic-page[data-layout="two-rows"], .studio-comic-page[data-layout="three-rows"] { padding: .8rem; }
+}

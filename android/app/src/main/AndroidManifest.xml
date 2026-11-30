@@ -1,5 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- ONNX Runtime 1.22 declares Android 7; the app keeps Android 6 and never loads it there
+         (ComicSegmentationPlugin.runtimeSupported). -->
+    <uses-sdk tools:overrideLibrary="ai.onnxruntime" />
+
+    <!-- Sharing a finished book, comic or audiobook (LumeoContentSharePlugin): whether WhatsApp and an
+         e-mail app are there to offer them by name. Nothing else about installed apps is read. -->
+    <queries>
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+        <intent>
+            <action android:name="android.intent.action.SENDTO" />
+            <data android:scheme="mailto" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="true"
@@ -63,6 +78,8 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Already merged from Firebase and Play services; declared for the network diagnostic. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />

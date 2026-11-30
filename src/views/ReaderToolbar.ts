@@ -1,4 +1,5 @@
 import { I18nManager } from "../i18n/I18nManager";
+import { premiumBadge } from "../components/PremiumBadge";
 import { BaseView } from "./BaseView";
 
 export interface ReaderToolbarActions {
@@ -25,7 +26,7 @@ export class ReaderToolbar extends BaseView {
     this.settingsButton = this.button("⚙", this.i18n.t("reader.settings"), this.actions.toggleSettings, "reader-settings-fab");
     this.settingsButton.setAttribute("aria-expanded", "false"); this.settingsButton.setAttribute("aria-controls", "reader-settings");
     this.settingsButton.title=this.title;
-    wrapper.append(backButton, marksButton, this.settingsButton); return wrapper;
+    wrapper.append(backButton, premiumBadge("reader"), marksButton, this.settingsButton); return wrapper;
   }
   public update(currentPage: number, totalPages: number, zoom: number): void {
     if (this.pageIndicator) this.pageIndicator.textContent = `${currentPage} / ${totalPages}`;

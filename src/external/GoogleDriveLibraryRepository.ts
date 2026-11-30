@@ -24,6 +24,8 @@ export interface GoogleDriveFolderNode {
   listed?: boolean;
   /** This folder could not be listed (e.g. no permission); the rest of the tree goes on. */
   error?: string;
+  /** Audiolivros: the image file that is this folder's cover (its Drive id: stable, unlike a thumbnail link). */
+  coverFileId?: string;
 }
 /** A cached, metadata-only Drive item. Its presence never means the file was copied to
  * the device; the local Book record is created only after the person taps Baixar. */
@@ -45,11 +47,15 @@ export interface GoogleDriveLibraryEntry {
 }
 export interface GoogleDriveSyncTask { folderId: string; genre: string; resourceKey?: string; pageToken?: string; collectionPath?: string[];
   /** Ancestry below the source root (ids and names); empty for the root itself. */
-  folderPath?: Array<{ id: string; name: string }>; }
+  folderPath?: Array<{ id: string; name: string }>;
+  /** Times this folder could not be read; it stays queued until it is (see UNREADABLE_FOLDER_ATTEMPTS). */
+  failures?: number; }
 export interface GoogleDriveLibrarySyncState {
   queue: GoogleDriveSyncTask[]; completed: boolean; updatedAt: string;
   /** Durable foreground-resume counters. Results themselves live in the entry cache. */
   folders?: number; files?: number; current?: string;
+  /** Audiolivros: the cover rules (AUDIO_COVER_RULES) this source was last listed with; an older one is listed once more. */
+  audioCovers?: number;
   /** Listing version that wrote this state (PERSONAL_DRIVE_SYNC_VERSION); absent = before v2. */
   version?: number;
   /** Catalog reading rules that wrote it (PERSONAL_DRIVE_CATALOG_RULES); absent = before rules 1. */

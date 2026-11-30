@@ -38,6 +38,10 @@ export interface ComicConverterOptions {
   /** How far the page being converted has got, from 0 to 1, as its own stages report it. */
   onPageProgress?: (pageIndex: number, share: number) => void;
   onPageProcessed?: (page: ComicDocument["pages"][number], asset: ComicPageAsset) => Promise<void> | void;
+  /** Waits until the next step may run ("page": before a page is picked up; "regions": before
+   *  its recognition, the heavy half), so the preparation never competes with a page turn
+   *  (ComicReadingPace). What is converted, and in which order, does not depend on it. */
+  pace?: (pageIndex: number, stage: "page" | "regions") => Promise<void>;
   signal?: AbortSignal;
   cache?: ComicConversionCache;
 }
@@ -65,6 +69,8 @@ export class ComicConverter {
       // structurally the same package as one prepared from page one.
       const remaining = new Set(Array.from({ length: input.totalPages }, (_, index) => index));
       while (remaining.size > 0) {
+        if (options.pace) { await options.pace(ComicConverter.nextPage(remaining, input.priority?.()), "page"); options.signal?.throwIfAborted(); }
+        // Picked after the wait: the reader may have turned to another part of the comic meanwhile.
         const pageIndex = ComicConverter.nextPage(remaining, input.priority?.());
         remaining.delete(pageIndex);
         options.signal?.throwIfAborted();
@@ -85,11 +91,14 @@ export class ComicConverter {
             regions: [],
           };
           if (!saved && input.regionProvider) {
+            if (options.pace) { await options.pace(pageIndex, "regions"); options.signal?.throwIfAborted(); }
             const recognized = await input.regionProvider(pageIndex, asset, options.signal);
             if (Array.isArray(recognized)) page.regions = recognized;
             else { page.regions = recognized.regions; page.hierarchy = recognized.hierarchy; }
           }
-          options.signal?.throwIfAborted();
+          // A page whose recognition already finished is stored even if the work was just cancelled (the
+          // reader closed, the library queue paused): it used to be thrown away here and computed again -
+          // the costliest work in the app - the next time the comic was prepared.
           validator.validatePage(page);
           if (page.index !== pageIndex || page.imagePath !== asset.path || !asset.data.length) throw new Error("Pagina de HQ inconsistente.");
           if (!saved && input.conversionKey) await options.cache?.savePage(input.conversionKey, { page, asset });

@@ -9,6 +9,7 @@ import { ComicPageEngine, type ComicStageSize } from "../reader/comic/ComicPageE
 import { detectComicPageContent } from "../reader/comic/ComicPageMarginDetector";
 import { ComicPagePrefetchPlanner } from "../reader/comic/ComicPagePrefetchPlanner";
 import { ComicPageProcessor } from "../reader/comic/ComicPageProcessor";
+import { ComicReadingPace } from "../reader/comic/ComicReadingPace";
 import { ComicSpreadMap, type ComicTurnPlan } from "../reader/comic/ComicSpreadMap";
 import { ComicTurnController } from "../reader/comic/ComicTurnController";
 import { ComicTurnRenderer, type ComicTheme } from "../reader/comic/ComicTurnRenderer";
@@ -28,6 +29,7 @@ import type { ComicTextRegion } from "../reader/comic/interaction/ComicInteracti
 import { comicRegionBounds } from "../reader/comic/interaction/ComicRegionBounds";
 import type { ComicPoint } from "../reader/comic/ComicFoldGeometry";
 import { ReaderFileMissingError, type ReaderManager } from "../reader/ReaderManager";
+import { announceReadingCompleted } from "../reader/ReadingProgressService";
 import { ReaderImmersive } from "../services/ReaderImmersive";
 import { ReaderScreenAwake } from "../services/ReaderScreenAwake";
 import { comicTypicalCapShare } from "../reader/comic/interaction/ComicBubbleLayout";
@@ -41,6 +43,9 @@ import { PomodoroSettingsController } from "../reader/settings/PomodoroSettingsC
 import { ReadingDayTracker } from "../reader/pomodoro/ReadingDayTracker";
 import { StorageService } from "../services/StorageService";
 import { BaseView } from "./BaseView";
+import { MONETIZATION } from "../monetization/MonetizationConfig";
+import { premiumBadge } from "../components/PremiumBadge";
+import { ReaderAdSlot } from "../monetization/ReaderAdSlot";
 
 const THEME_KEY = "lumeo.comic.theme";
 
@@ -55,10 +60,13 @@ const THEME_KEY = "lumeo.comic.theme";
  *  Reading order per page: draw the page, and only then look for its text blocks - in the
  *  background, under the transparent overlay that sits on the page's artwork. */
 export class ComicReaderView extends BaseView {
+  private readonly adSlot = new ReaderAdSlot(MONETIZATION.readerAdEvery.comic, visible => this.element?.classList.toggle("reader--ad-visible", visible));
   private readonly i18n = I18nManager.shared;
   private engine: ComicPageSource = new ComicPageEngine();
   private readonly overlay = new ComicBlockOverlay();
   private readonly planner = new ComicPagePrefetchPlanner();
+  /** Keeps the background preparation out of the way of page turns, and notices a device that struggles. */
+  private readonly pace = new ComicReadingPace();
   private readonly processor: ComicPageProcessor;
   private readonly bitmaps = new Map<number, { canvas: HTMLCanvasElement; key: string; contentBounds: ComicRect }>();
   private stage: HTMLElement | null = null;
@@ -133,6 +141,8 @@ export class ComicReaderView extends BaseView {
       art: region => this.regionArt(region),
       obstacles: region => this.otherRegions(region),
       typicalCapShare: region => comicTypicalCapShare(this.interaction.regionsForPage(region.pageIndex)),
+      // A banner below the page stays while balloons open and close: an enlarged one keeps above it.
+      reservedBottom: () => this.adSlot.covered,
       onClose: () => { this.stage?.focus({ preventScroll: true }); this.hints?.schedule(); },
     });
     // The discovery nudge lives under the balloon layer: it is artwork, not furniture.
@@ -170,6 +180,7 @@ export class ComicReaderView extends BaseView {
     this.disposed = true;
     void ReaderImmersive.exit();
     void ReaderScreenAwake.release();
+    this.adSlot.destroy();
     this.stage?.removeEventListener("pointerdown", this.handlePointerDown, { capture: true });
     this.bubbleLayer?.removeEventListener("click", this.handleBubbleClick, { capture: true });
     window.clearTimeout(this.resizeTimer); window.clearTimeout(this.labelTimer);
@@ -199,7 +210,7 @@ export class ComicReaderView extends BaseView {
     const previous = this.button("←", this.i18n.t("reader.previousPage"), () => void this.controller?.turn(-1), "comic-arrow comic-arrow--previous");
     const next = this.button("→", this.i18n.t("reader.nextPage"), () => void this.controller?.turn(1), "comic-arrow comic-arrow--next");
     const settings = this.button("⚙", this.i18n.t("reader.customization"), () => this.settingsPanel?.toggle(), "comic-fab comic-fab--settings");
-    return [back, theme, settings, previous, next];
+    return [back, premiumBadge("comic"), theme, settings, previous, next];
   }
 
   /** HQs use their own canvas and balloons, but reminders/preferences must stay identical
@@ -210,7 +221,9 @@ export class ComicReaderView extends BaseView {
       () => service.preferences, false,
       new FontSettingsController(service), new PaperSettingsController(service), new LayoutSettingsController(service),
       new AnimationSettingsController(service), new ImageSettingsController(service),
-      () => { this.manager.settings.syncPreferences(); this.drawRest(); }, () => undefined,
+      // Open, the panel rises from the bottom on phones: the native banner sits above the WebView and
+      // would cover it, so it steps aside while the panel is open (as in the book reader).
+      () => { this.manager.settings.syncPreferences(); this.drawRest(); }, open => this.adSlot.controlsChanged(open),
       { controller: new PomodoroSettingsController(service), today: () => this.readingDays.today() }, this.reminderBooks);
     reader.append(this.settingsPanel.render());
   }
@@ -288,6 +301,7 @@ export class ComicReaderView extends BaseView {
         },
         onPageProgress: (pageIndex, share) => this.notePageProgress(pageIndex, share),
         onPageReady: (page, asset) => this.pageReady(page, asset),
+        pace: (pageIndex, stage) => this.pace.ready(pageIndex, [this.currentPage - 1, this.currentPage, this.currentPage + 1], stage, conversion.signal),
       });
       if (this.disposed) return;
       this.interaction.open(outcome.result.document);
@@ -391,13 +405,18 @@ export class ComicReaderView extends BaseView {
     ready: (plan: ComicTurnPlan): boolean => this.pagesOf(plan).every(page => this.bitmap(page) !== undefined),
     prepare: (plan: ComicTurnPlan): Promise<void> => this.ensure(this.pagesOf(plan)),
     drawTurn: (plan: ComicTurnPlan, fold: ComicFold): void => {
-      if (this.geometry) this.renderer?.drawTurn(this.geometry, plan, fold, this.bitmapSource, this.theme);
+      if (!this.geometry) return;
+      this.pace.frame();
+      this.renderer?.drawTurn(this.geometry, plan, fold, this.bitmapSource, this.theme, this.pace.strained);
     },
     drawRest: (): void => this.drawRest(),
     commit: (plan: ComicTurnPlan): void => { this.position = plan.target; this.readingPage = this.map?.pageOfPosition(plan.target) ?? this.readingPage; this.arrived(true); },
     turning: (active: boolean): void => {
       // A page is about to move: the balloon and the old page's targets go first.
+      this.pace.turnChanged(active);
       if (active) { this.overlay.close(); this.bubble?.closeNow(); this.hints?.interrupt(); }
+      // Only a page that moves takes the banner away; a turn given up brings it back on the same page.
+      this.adSlot.turnChanged(active);
       this.overlaySlot?.classList.toggle("comic-overlay-slot--hidden", active);
       this.hitLayer?.classList.toggle("comic-hitmap--hidden", active);
     },
@@ -556,16 +575,32 @@ export class ComicReaderView extends BaseView {
 
   /** A new position is on screen: show it, remember it, then prepare the next turns and
    *  the page's text blocks, in that order. */
+  private completedAnnounced = false;
   private arrived(save: boolean): void {
     this.overlay.clear();
     this.bubble?.closeNow();
+    // The last page reached: completed (once per opening, also on a re-read), for the share invitation.
+    if (!this.completedAnnounced && this.book && this.totalPages > 0 && this.currentPage >= this.totalPages) { this.completedAnnounced = true; announceReadingCompleted(this.book.id); }
+    // The page itself decides: a banner only in what the picture leaves free below it.
+    this.adSlot.pageShown(this.readingPage, () => { const geometry = this.geometry; return geometry ? Math.max(0, geometry.height - geometry.top - geometry.pageHeight) : 0; });
     this.hints?.rewind();
     this.processing?.abort();
     this.drawRest();
     this.showProgress();
     if (save) void this.saveProgress();
-    void this.ensure(this.map?.neededPages(this.position) ?? []).then(() => { if (!this.disposed && this.controller?.state === "IDLE") this.drawRest(); });
+    const needed = this.map?.neededPages(this.position) ?? [];
+    this.releaseBitmaps(needed);
+    void this.ensure(needed).then(() => { if (!this.disposed && this.controller?.state === "IDLE") this.drawRest(); });
     this.scheduleProcessing(this.currentPage);
+  }
+
+  /** Lets go of the bitmaps of pages no turn from here can show. This map used to keep every page
+   *  ever drawn - several megabytes each - for as long as the comic was open, so a long read kept
+   *  growing in memory until the phone slowed down. The page sources keep their own small caches,
+   *  so turning back is still quick. */
+  private releaseBitmaps(needed: readonly number[]): void {
+    const keep = this.planner.retained(this.currentPage, this.totalPages, needed);
+    for (const page of [...this.bitmaps.keys()]) if (!keep.has(page)) this.bitmaps.delete(page);
   }
 
   /** The block overlay lies exactly on the artwork of the page being read. */
@@ -600,6 +635,8 @@ export class ComicReaderView extends BaseView {
       for (const page of this.planner.order(pageNumber, this.totalPages)) {
         if (controller.signal.aborted) return;
         if (this.processor.isProcessed(page)) { if (page === pageNumber) this.showBlocks(pageNumber); continue; }
+        // OCR is heavy: never during a turn; the page being read first, its neighbours after a pause.
+        try { await this.pace.ready(page - 1, [pageNumber - 1], "page", controller.signal); } catch { return; }
         const canvas = this.bitmap(page) ?? await this.engine.render(page, size).catch(() => null);
         const result = await this.processor.process({ pageNumber: page, page: await this.engine.page(page), canvas }, controller.signal);
         if (controller.signal.aborted) return;

@@ -6,7 +6,8 @@ export interface StorageAdapter {
 
 export class StorageService implements StorageAdapter {
   private readonly memory = new Map<string, unknown>();
-  private readonly prefix = "lumeo:";
+  private readonly prefix: string;
+  public constructor(namespace?: string) { this.prefix = namespace ? `lumeo:${namespace}:` : "lumeo:"; }
 
   public async load<T>(key: string): Promise<T | null> {
     try {

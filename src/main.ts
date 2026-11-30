@@ -17,6 +17,8 @@ import "./styles/catalog.css";
 import "./styles/drive-comic-covers.css";
 import "./styles/privacy.css";
 import "./styles/native-launch-splash.css";
+import "./styles/premium-badge.css";
+import "./styles/studio.css";
 import { App } from "./core/App";
 import { EnvironmentConfig } from "./config/EnvironmentConfig";
 import { GlobalErrorHandler } from "./errors/GlobalErrorHandler";
@@ -24,6 +26,9 @@ import { I18nManager } from "./i18n/I18nManager";
 import { AndroidRuntimeDiagnostics } from "./platform/AndroidRuntimeDiagnostics";
 import { NativeLaunchSplash } from "./platform/NativeLaunchSplash";
 import { ServiceWorkerRegistrationService } from "./pwa/ServiceWorkerRegistrationService";
+
+// A WebView too old for the app: public/compat/webview-check.js is already showing how to update it.
+if ((window as Window & { lumeoWebViewUnsupported?: string[] }).lumeoWebViewUnsupported) throw new Error("LUMEO_WEBVIEW_UNSUPPORTED");
 
 const outlet = document.querySelector<HTMLElement>("#app");
 const header = document.querySelector<HTMLElement>("#app-header");

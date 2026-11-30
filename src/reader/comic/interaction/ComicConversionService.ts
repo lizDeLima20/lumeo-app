@@ -29,6 +29,8 @@ export interface ComicConversionOptions {
   onPageStarted?: (pageIndex: number) => void;
   /** The page being converted, and how far along it is, from 0 to 1. */
   onPageProgress?: (pageIndex: number, share: number) => void;
+  /** When the next step may run (ComicReadingPace): never during a page turn. */
+  pace?: (pageIndex: number, stage: "page" | "regions") => Promise<void>;
   signal?: AbortSignal;
 }
 
@@ -122,7 +124,7 @@ export class ComicConversionService {
       contentType: request.contentType, blob: request.blob, title: request.title,
       fileName: request.fileName, coverPages: request.coverPages ?? [0],
     }, { cache: this.cache, signal: options.signal, onProgress: options.onProgress,
-      priority: options.priority, onPageStarted: options.onPageStarted, onPageProgress: options.onPageProgress, onPageProcessed: options.onPageReady })
+      priority: options.priority, onPageStarted: options.onPageStarted, onPageProgress: options.onPageProgress, onPageProcessed: options.onPageReady, pace: options.pace })
       .then(result => {
         comicLog("COMIC_CONVERSION_COMPLETED", { bookId: request.bookId, conversionKey: key,
           manifestVersion: result.document.manifest.version, pageCount: result.document.pages.length, regionCount: regionCount(result) });

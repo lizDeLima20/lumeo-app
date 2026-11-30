@@ -17,6 +17,7 @@ export function mountHqsTestimonials(root = document.querySelector("[data-testim
   const modal = document.querySelector("[data-sales-modal]");
   let marquee = null;
   let returnFocusTo = null;
+  const isEnglish = document.documentElement.lang.toLowerCase().startsWith("en");
 
   // Ao fechar o modal: o carrossel retoma de onde parou e o foco volta ao card (teclado).
   if (modal) {
@@ -32,8 +33,8 @@ export function mountHqsTestimonials(root = document.querySelector("[data-testim
     returnFocusTo = fromKeyboard ? original : null;
     marquee?.pause();
     openModal(`
-    <article class="sales-modal__dialog sales-testimonial-modal" role="dialog" aria-modal="true" aria-label="Relato ampliado">
-      <button class="sales-modal__close" type="button" data-sales-close aria-label="Fechar">×</button>
+    <article class="sales-modal__dialog sales-testimonial-modal" role="dialog" aria-modal="true" aria-label="${isEnglish ? "Expanded testimonial" : "Relato ampliado"}">
+      <button class="sales-modal__close" type="button" data-sales-close aria-label="${isEnglish ? "Close" : "Fechar"}">×</button>
       <div class="sales-testimonial-modal__image" data-testimonial-avatar="${escapeHtml(original.dataset.testimonialAvatar)}">
         <img src="${escapeHtml(original.dataset.testimonialImage)}" alt="${escapeHtml(original.dataset.testimonialAlt)}" />
       </div>

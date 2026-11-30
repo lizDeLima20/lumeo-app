@@ -108,6 +108,24 @@
 .personal-drive-library__type-choice>.personal-drive-library__type{grid-column:auto!important;grid-row:auto!important;justify-content:center;max-width:none!important;width:100%!important}
 .personal-drive-library__type-choice>.personal-drive-library__type[aria-checked=true]{border-color:#e1c4ff!important;color:#fff!important;background:linear-gradient(90deg,#8d55e6,#6b43aa)!important;box-shadow:0 0 0 2px rgba(214,175,255,.35)}
 .personal-drive-library__type[aria-checked="true"]{border-color:var(--color-primary);background:color-mix(in srgb,var(--color-primary) 24%,transparent)}
+/* Livros / HQs / Audiobooks when adding a link: wide, almost rectangular targets; the chosen one filled. */
+.personal-drive-library__type-choice>.personal-drive-library__type{min-height:3rem;padding:.75rem .9rem!important;border-radius:.5rem!important;font:750 .95rem/1.2 system-ui,sans-serif!important;white-space:normal;text-align:center}
+.personal-drive-library__type-choice>.personal-drive-library__type:last-child:nth-child(odd){grid-column:1/-1!important}
+.personal-drive-library__type-choice>.personal-drive-library__type[aria-checked=false]{border-color:rgba(190,160,240,.32)!important;color:#e9e0f8!important;background:rgba(255,255,255,.05)!important}
+.personal-drive-library__type-choice>.personal-drive-library__type[aria-checked=true]{border-color:#e9d6ff!important;color:#fff!important;background:#7444c4!important;box-shadow:0 0 0 2px rgba(214,175,255,.4)}
+@media(min-width:36rem){.personal-drive-library__type-choice{grid-template-columns:repeat(3,1fr)}.personal-drive-library__type-choice>.personal-drive-library__type:last-child:nth-child(odd){grid-column:auto!important}}
+/* "Links adicionados (N)": a quiet block under the add area, closed until tapped. Rows are lines, not cards. */
+.personal-drive-library__links{display:grid;border-radius:.6rem;background:rgba(255,255,255,.05);overflow:hidden}
+.personal-drive-library__links[hidden],.personal-drive-library__links>.personal-drive-library__source-list[hidden]{display:none}
+.personal-drive-library__links-toggle{display:flex;align-items:center;justify-content:space-between;gap:.75rem;width:100%;min-height:3rem;margin:0;padding:.7rem .9rem;border:0;border-radius:0;background:none;color:#f3edff;font:750 .95rem/1.25 system-ui,sans-serif;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.personal-drive-library__links-toggle:focus-visible{outline:2px solid #d6afff;outline-offset:-2px}
+.personal-drive-library__links-title{min-width:0;overflow-wrap:anywhere}
+.personal-drive-library__links-arrow{flex:0 0 auto;width:1.3rem;height:1.3rem;color:#c3aee8;transition:transform 160ms ease}
+.personal-drive-library__links-toggle[aria-expanded=true] .personal-drive-library__links-arrow{transform:rotate(180deg)}
+@media(prefers-reduced-motion:reduce){.personal-drive-library__links-arrow{transition:none}}
+.personal-drive-library__links>.personal-drive-library__source-list{gap:0;padding:0 .55rem .35rem}
+.personal-drive-library__links .personal-drive-library__source{min-height:3.4rem;padding:.5rem .3rem!important;border:0!important;border-top:1px solid rgba(255,255,255,.07)!important;border-radius:0!important;background:none!important;box-shadow:none!important}
+.personal-drive-library__links .personal-drive-library__removed-title{margin:.55rem .3rem .25rem}
 .personal-drive-library__source-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;padding:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .catalog-card__cover{position:relative;isolation:isolate}
 .catalog-card__cover>.lumeo-cover-placeholder{inset:0}
@@ -177,3 +195,19 @@
 @media(prefers-reduced-motion:reduce){.drive-details__progress{transition:none}.drive-details__action[data-state=indeterminate] .drive-details__progress{animation:none;background:rgba(217,173,92,.28)}}
 /* Phone on its side or a short window: cover on the left, everything else on the right. */
 @media(orientation:landscape) and (max-height:34rem){.drive-details__page{display:grid;grid-template-columns:minmax(0,38%) minmax(0,1fr);grid-template-rows:auto auto auto minmax(0,1fr) auto;column-gap:1.25rem;row-gap:.6rem;align-items:start;width:min(100%,52rem);text-align:left}.drive-details__bar{grid-column:1/-1}.drive-details__cover{position:sticky;top:0;grid-column:1;grid-row:2/6;align-self:start;height:min(100%,calc(100dvh - 4.25rem - env(safe-area-inset-bottom,0px)));min-height:0;max-height:none}.drive-details__heading,.drive-details__facts,.drive-details__synopsis,.drive-details__footer{grid-column:2}.drive-details__facts{justify-content:flex-start}.drive-details__synopsis{min-height:0;max-height:100%;align-self:stretch}.drive-details__footer{margin-top:0}.drive-details__title{font-size:clamp(1rem,4.6dvh,1.35rem)}.drive-details__synopsis{max-height:none}}
+/* "Escolher biblioteca" is a real button: a finger-sized target, not a 16px line of text. */
+.personal-drive-library__switch{display:inline-flex;align-items:center;min-height:2.75rem}
+/* A folder row on a narrow screen (small phone, or a large system font): its name keeps the whole
+   middle column and the type button goes below it, instead of squeezing the name to nothing. */
+@media (max-width:22rem){
+  .personal-drive-library__source{grid-template-columns:2rem minmax(0,1fr) 2rem!important;row-gap:.35rem!important}
+  .personal-drive-library__source>.personal-drive-library__source-folder{grid-row:1 / span 2}
+  .personal-drive-library__source>.personal-drive-library__source-name{grid-column:2!important;grid-row:1!important}
+  .personal-drive-library__source>.personal-drive-library__type{grid-column:2!important;grid-row:2!important;justify-self:start}
+  .personal-drive-library__source>.personal-drive-library__delete{grid-column:3!important;grid-row:1 / span 2!important;align-self:center}
+}
+/* Livros and Quadrinhos keep the artwork's proportions inside their own column. A stretched grid
+   row used to widen them past it (aspect-ratio turns that height into width), so Quadrinhos
+   covered Livros and ran off the screen. On wide screens the width follows the height limit. */
+.personal-drive-library__choice{align-self:start;justify-self:center;width:100%;max-width:100%}
+@media(min-width:48rem){.personal-drive-library__choice{width:min(100%,calc(22.5rem * 436 / 549))}}

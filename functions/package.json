@@ -7,7 +7,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --import tsx --test test/*.test.ts"
+    "test": "node --import tsx --test test/*.test.ts",
+    "test:deletion": "npm run build && node --test test/accountDeletionBackend.test.mjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",

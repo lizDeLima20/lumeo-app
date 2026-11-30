@@ -9,14 +9,34 @@
     <meta property="og:type" content="website" />
     <meta name="theme-color" content="#130a20" />
     <title>Lumeo HQs — Leitura e organização no Android</title>
+    <script>
+      (() => {
+        const requested = new URLSearchParams(location.search).get("lang");
+        let saved = "";
+        try {
+          if (requested) localStorage.setItem("lumeo:sales-language", requested);
+          saved = localStorage.getItem("lumeo:sales-language") || "";
+        } catch { /* O idioma da sessão continua disponível pelo URL ou navegador. */ }
+        const preferred = requested || saved || navigator.language || "pt-BR";
+        const locale = /^en(?:-|$)/i.test(preferred) ? "en-US" : "pt-BR";
+        document.documentElement.lang = locale;
+        document.documentElement.dataset.salesLocale = locale;
+        window.__LUMEO_SALES_LOCALE__ = locale;
+      })();
+    </script>
     <link rel="icon" type="image/webp" href="assets/optimized/lumeo-logo.webp" />
-    <link rel="preload" as="image" href="assets/optimized/lumeo-hqs-hero-mobile-approved.webp" type="image/webp" media="(max-width: 47.99rem)" fetchpriority="high" />
-    <link rel="preload" as="image" href="assets/optimized/lumeo-hqs-hero-desktop-approved.webp" type="image/webp" media="(min-width: 48rem)" fetchpriority="high" />
+    <link rel="preload" as="image" data-pt-href="assets/optimized/lumeo-hqs-hero-mobile-approved.webp" data-en-href="assets/optimized/lumeo-hqs-us-bubble-zoom-mobile-v1.webp" type="image/webp" media="(max-width: 47.99rem)" fetchpriority="high" />
+    <link rel="preload" as="image" data-pt-href="assets/optimized/lumeo-hqs-hero-desktop-approved.webp" data-en-href="assets/optimized/lumeo-hqs-us-bubble-zoom-desktop-v1.webp" type="image/webp" media="(min-width: 48rem)" fetchpriority="high" />
+    <script>
+      document.querySelectorAll('link[rel="preload"][data-pt-href]').forEach((link) => {
+        link.href = document.documentElement.lang === "en-US" ? link.dataset.enHref : link.dataset.ptHref;
+      });
+    </script>
     <link rel="stylesheet" href="css/base.css" />
     <link rel="stylesheet" href="css/hqs.css?v=20261016-hqs" />
     <link rel="stylesheet" href="css/hqs-tutorials.css?v=20261018-hqs-tutorials" />
     <link rel="stylesheet" href="css/hqs-conversion.css?v=20261020-bonus-hqs" />
-    <link rel="stylesheet" href="css/hqs-premium-hero-v2.css?v=20261024-approved-art" />
+    <link rel="stylesheet" href="css/hqs-premium-hero-v2.css?v=20261026-us-art" />
     <link rel="stylesheet" href="css/hqs-bonus-premium.css?v=20261024-loop" />
     <link rel="stylesheet" href="css/sales-testimonials.css?v=20261020" />
     <link rel="stylesheet" href="css/hqs-testimonials-premium.css?v=20261024-touch" />
@@ -35,8 +55,8 @@
           <p>De R$ 39,99 por <span data-sales-price>R$ 9,99</span>.</p>
         </div>
         <picture class="hqs-art-hero__art" aria-hidden="true">
-          <source media="(min-width: 48rem)" srcset="assets/optimized/lumeo-hqs-hero-desktop-approved.webp" type="image/webp" width="1672" height="941" />
-          <img src="assets/optimized/lumeo-hqs-hero-mobile-approved.webp" alt="" width="941" height="1672" fetchpriority="high" decoding="async" />
+          <source media="(min-width: 48rem)" srcset="assets/optimized/lumeo-hqs-hero-desktop-approved.webp" data-pt-srcset="assets/optimized/lumeo-hqs-hero-desktop-approved.webp" data-en-srcset="assets/optimized/lumeo-hqs-us-bubble-zoom-desktop-v1.webp" type="image/webp" width="1672" height="941" />
+          <img src="assets/optimized/lumeo-hqs-hero-mobile-approved.webp" data-pt-src="assets/optimized/lumeo-hqs-hero-mobile-approved.webp" data-en-src="assets/optimized/lumeo-hqs-us-bubble-zoom-mobile-v1.webp" alt="" width="941" height="1672" fetchpriority="high" decoding="async" />
         </picture>
         <div class="hqs-art-hero__tablet-screen" aria-hidden="true">
           <video autoplay muted loop playsinline preload="metadata" poster="assets/tutorials/hqs/lumeo-hqs-tablet-two-pages-poster.webp" tabindex="-1">
@@ -69,6 +89,28 @@
             </mask>
           </defs>
           <image data-href="assets/optimized/lumeo-hqs-hero-desktop-approved.webp" width="1672" height="941" preserveAspectRatio="none" mask="url(#hqs-art-mask-desktop)" />
+        </svg>
+        <svg class="hqs-art-hero__frame-overlay hqs-art-hero__frame-overlay--us-mobile" viewBox="0 0 941 1672" preserveAspectRatio="none" aria-hidden="true">
+          <defs>
+            <mask id="hqs-art-mask-us-mobile" maskUnits="userSpaceOnUse">
+              <rect width="941" height="1672" fill="#fff" />
+              <path d="M134 750 L625 833 Q638 835 640 849 L667 1101 Q668 1120 665 1146 L660 1215 Q659 1244 642 1243 L88 1180 Q72 1179 73 1171 L131 756 Q132 750 141 750 Z" fill="#000" />
+              <path d="M700 850 C698 828 710 814 733 809 L878 796 C890 797 896 805 896 820 L884 1247 C884 1260 875 1270 860 1270 L687 1262 C676 1260 670 1249 671 1235 Z" fill="#000" />
+              <circle cx="795" cy="807" r="8" fill="#fff" />
+            </mask>
+          </defs>
+          <image data-href="assets/optimized/lumeo-hqs-us-hero-mobile-v1.webp" width="941" height="1672" preserveAspectRatio="none" mask="url(#hqs-art-mask-us-mobile)" />
+        </svg>
+        <svg class="hqs-art-hero__frame-overlay hqs-art-hero__frame-overlay--us-desktop" viewBox="0 0 1672 941" preserveAspectRatio="none" aria-hidden="true">
+          <defs>
+            <mask id="hqs-art-mask-us-desktop" maskUnits="userSpaceOnUse">
+              <rect width="1672" height="941" fill="#fff" />
+              <path d="M822 260 L1310 348 Q1318 350 1319 362 L1352 644 Q1353 657 1348 715 L1345 751 Q1344 756 1332 756 L764 684 Q750 682 751 672 L812 267 Q813 260 822 260 Z" fill="#000" />
+              <path d="M1391 348 C1392 335 1403 328 1415 325 L1570 312 C1585 311 1595 320 1595 334 L1577 748 C1576 770 1566 783 1551 784 L1381 776 C1366 775 1358 760 1359 742 Z" fill="#000" />
+              <circle cx="1491" cy="321" r="8" fill="#fff" />
+            </mask>
+          </defs>
+          <image data-href="assets/optimized/lumeo-hqs-us-hero-desktop-v1.webp" width="1672" height="941" preserveAspectRatio="none" mask="url(#hqs-art-mask-us-desktop)" />
         </svg>
         <button class="hqs-art-hero__cta" type="button" aria-label="EU QUERO O MELHOR — acessar a oferta do Lumeo HQs" data-sales-cta data-hqs-hero-cta data-hqs-cta-location="hero">
           <span>EU QUERO O MELHOR</span>
@@ -201,6 +243,6 @@
     <div class="sales-modal" data-sales-modal hidden aria-hidden="true"></div>
     <button class="sales-mobile-cta sales-button sales-button--primary" type="button" data-sales-cta data-hqs-cta-location="sticky">QUERO MEU LUMEO</button>
     <aside class="sales-consent" data-sales-consent role="dialog" aria-labelledby="sales-consent-title" hidden><div><h2 id="sales-consent-title">Sua privacidade importa</h2><p>O Meta Pixel só será carregado se estiver configurado e você autorizar a medição de visitas e intenções de compra. <a href="privacidade.html">Leia a política de privacidade</a>.</p></div><div class="sales-consent__actions"><button type="button" data-consent-reject>Continuar sem medição</button><button type="button" data-consent-accept>Aceitar medição</button></div></aside>
-    <script type="module" src="js/hqs.js?v=20261024-loop4"></script>
+    <script type="module" src="js/hqs.js?v=20261026-us-price"></script>
   </body>
 </html>

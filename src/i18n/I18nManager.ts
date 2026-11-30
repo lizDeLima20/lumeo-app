@@ -141,6 +141,8 @@ export class I18nManager {
   private applyDocumentLanguage(): void {
     if (typeof document === "undefined") return;
     document.documentElement.lang = this.current;
+    // For the next launch's presentation (public/compat/launch-splash.js), which runs before IndexedDB can be read.
+    try { localStorage.setItem("lumeo.launchLocale", this.current); } catch { /* storage blocked: it uses the system language */ }
     observeResidualCopy(this.current);
   }
   private logLocaleChanged(from: SupportedLocale, to: SupportedLocale): void { if (this.isDevelopment()) console.info("I18N_LOCALE_CHANGED", { from, to }); }

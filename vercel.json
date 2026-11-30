@@ -29,6 +29,12 @@
     }
   },
   "rewrites": [
+    { "source": "/excluir-conta", "destination": "/excluir-conta.html" },
+    { "source": "/excluir-conta/", "destination": "/excluir-conta.html" },
+    { "source": "/delete-account", "destination": "/delete-account.html" },
+    { "source": "/delete-account/", "destination": "/delete-account.html" },
+    { "source": "/privacy", "destination": "/privacy.html" },
+    { "source": "/privacy/", "destination": "/privacy.html" },
     {
       "source": "/api/collections/:collectionId/folders/:folderId",
       "has": [

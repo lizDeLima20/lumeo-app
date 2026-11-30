@@ -8,11 +8,13 @@ const plugin = () => readFileSync("android/app/src/main/java/com/lumeo/reader/Fi
 const gradle = () => readFileSync("android/app/build.gradle", "utf8");
 
 describe("conta Lumeo no Android: login obrigatório com Google pelo Firebase", () => {
-  it("a biblioteca só abre com a conta, e continua sendo a mesma biblioteca do aparelho", () => {
+  it("a biblioteca abre isolada por UID, preservando a biblioteca antiga sem atribuí-la", () => {
     const source = app();
     assert.match(source, /const account = FirebaseAccount\.required \? await this\.signedInAccount\(beforeSignIn\) : null;/);
-    assert.match(source, /this\.state\.currentUser = \{ id: "personal", email: account\?\.email \?\? "local@lumeo",/, "o id continua personal: livros, arquivos e progresso ficam onde estão");
-    assert.match(source, /this\.configureLocalLibrary\("personal"\)/);
+    assert.match(source, /const namespace = account \? await accountNamespace\(account.uid\) : "personal"/);
+    assert.match(source, /const library = account && !PlayReviewAccess\.active \? await libraryNamespace\(namespace\) : namespace;/);
+    assert.match(source, /this\.state\.currentUser = \{ id: library, email: account\?\.email \?\? "local@lumeo",/);
+    assert.match(source, /this\.configureLocalLibrary\(library\)/);
   });
 
   it("sem conta mostra a tela de entrada até o login dar certo", () => {
@@ -21,7 +23,9 @@ describe("conta Lumeo no Android: login obrigatório com Google pelo Firebase", 
 
   it("sair só encerra a conta: nada da biblioteca é apagado", () => {
     const source = app();
-    assert.match(source, /if \(FirebaseAccount\.required\) \{ await FirebaseAccount\.signOut\(\)\.catch\(\(\) => undefined\); window\.location\.replace\("\/library"\); return; \}/);
+    const logout = source.slice(source.indexOf("private async logout()"), source.indexOf("private async resumeAccountCleanup"));
+    assert.match(logout, /if \(FirebaseAccount\.required\) \{[\s\S]*await FirebaseAccount\.signOut\(\)[\s\S]*await FirebaseAccount\.closeApp\(\)[\s\S]*window\.location\.replace\("\/library"\); return;\s*\}/);
+    assert.doesNotMatch(logout, /cleanAccountBrowserData|AccountDeletionNative|indexedDB\.deleteDatabase|localStorage\.clear/, "sair não apaga arquivos nem bibliotecas");
     assert.match(header(), /!this\.personalAndroid \|\| Boolean\(this\.account\) \|\| item\.action !== "logout"/, "o Sair aparece com uma conta conectada");
   });
 

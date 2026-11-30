@@ -10,9 +10,10 @@ import { GEOMETRY } from "../js/hqs-art-hero.js";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const html = readFileSync(resolve(root, "index-hqs.html"), "utf8");
 
-function maskPaths(mode) {
-  const block = html.match(new RegExp(`<mask id="hqs-art-mask-${mode}"[\\s\\S]*?</mask>`))?.[0];
-  if (!block) throw new Error(`Máscara hqs-art-mask-${mode} não encontrada em index-hqs.html.`);
+function maskPaths(mode, prefix = "") {
+  const maskName = `hqs-art-mask-${prefix}${mode}`;
+  const block = html.match(new RegExp(`<mask id="${maskName}"[\\s\\S]*?</mask>`))?.[0];
+  if (!block) throw new Error(`Máscara ${maskName} não encontrada em index-hqs.html.`);
   const paths = [...block.matchAll(/<path d="([^"]+)"/g)].map((match) => match[1]);
   if (paths.length !== 2) throw new Error(`Esperados 2 furos (tablet, celular) na máscara ${mode}; encontrados ${paths.length}.`);
   return { tablet: paths[0], phone: paths[1] };
@@ -85,18 +86,20 @@ function artToVideo(width, height, quad) {
 }
 
 let failed = false;
-for (const mode of ["mobile", "desktop"]) {
-  const holes = maskPaths(mode);
-  for (const device of ["tablet", "phone"]) {
-    const { source: [width, height], points } = GEOMETRY[mode][device];
-    const project = artToVideo(width, height, points);
-    const hole = samplePath(holes[device]).map(project);
-    const xs = hole.map(([x]) => x), ys = hole.map(([, y]) => y);
-    const margins = { esquerda: Math.min(...xs), direita: width - Math.max(...xs), topo: Math.min(...ys), base: height - Math.max(...ys) };
-    const ok = Object.values(margins).every((value) => value >= 0);
-    failed ||= !ok;
-    const text = Object.entries(margins).map(([edge, value]) => `${edge} ${value.toFixed(1)}px`).join(" · ");
-    console.log(`${ok ? "✓" : "✗"} ${mode.padEnd(7)} ${device.padEnd(6)} vídeo ${width}x${height} — menor parte oculta: ${text}`);
+for (const [locale, geometrySet, prefix] of [["pt-BR", GEOMETRY, ""]]) {
+  for (const mode of ["mobile", "desktop"]) {
+    const holes = maskPaths(mode, prefix);
+    for (const device of ["tablet", "phone"]) {
+      const { source: [width, height], points } = geometrySet[mode][device];
+      const project = artToVideo(width, height, points);
+      const hole = samplePath(holes[device]).map(project);
+      const xs = hole.map(([x]) => x), ys = hole.map(([, y]) => y);
+      const margins = { esquerda: Math.min(...xs), direita: width - Math.max(...xs), topo: Math.min(...ys), base: height - Math.max(...ys) };
+      const ok = Object.values(margins).every((value) => value >= 0);
+      failed ||= !ok;
+      const text = Object.entries(margins).map(([edge, value]) => `${edge} ${value.toFixed(1)}px`).join(" · ");
+      console.log(`${ok ? "✓" : "✗"} ${locale} ${mode.padEnd(7)} ${device.padEnd(6)} vídeo ${width}x${height} — menor parte oculta: ${text}`);
+    }
   }
 }
 if (failed) {

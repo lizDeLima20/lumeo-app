@@ -9,6 +9,10 @@ import { DuplicateBookImportError } from "../src/services/ImportManager";
 import { PersonalDriveImporter } from "../src/services/PersonalDriveImporter";
 
 const pdf = (id = "f1", extra: Partial<GoogleLibraryFile> = {}): GoogleLibraryFile => ({ id, name: `${id}.pdf`, mimeType: "application/pdf", ...extra });
+/** The first bytes of a real PDF ("%PDF-1.7..."), `length` long: what the download now checks before saving. */
+const pdfBytes = (length: number): Uint8Array => { const bytes = new Uint8Array(length); bytes.set(new TextEncoder().encode("%PDF-1.7\n").subarray(0, length)); return bytes; };
+// Tries again at once in tests (the app waits 1 s, 3 s, 6 s, 10 s).
+GoogleDriveLibraryService.RETRY_DELAYS_MS = [1, 1, 1, 1];
 /** A Drive whose file body arrives in the given chunks, with the given headers. */
 function driveServing(chunks: Uint8Array[], headers: Record<string, string> = {}, status = 200, body?: unknown): GoogleDriveLibraryService {
   return new GoogleDriveLibraryService("", async () => {
@@ -57,7 +61,7 @@ it("um download lento mas ativo não expira: só a conexão parada por tempo dem
 
 it("baixa um PDF completo e informa o progresso real", async () => {
   const percents: Array<number | null> = [];
-  const file = await driveServing([new Uint8Array(6), new Uint8Array(4)]).download(pdf("f1", { size: "10" }), new AbortController().signal, value => percents.push(value));
+  const file = await driveServing([pdfBytes(6), new Uint8Array(4)]).download(pdf("f1", { size: "10" }), new AbortController().signal, value => percents.push(value));
   assert.equal(file.size, 10); assert.equal(file.name, "f1.pdf");
   assert.deepEqual(percents, [0, 60, 100]);
 });
@@ -67,7 +71,7 @@ it("um arquivo que chega incompleto nunca vira livro (tamanho da listagem ou Con
   // Atalho resolvido: a listagem não traz o tamanho, a resposta traz.
   await rejectsWith(driveServing([new Uint8Array(5)], { "content-length": "10" }).download(pdf("b"), new AbortController().signal, () => undefined), "DOWNLOAD_INCOMPLETE");
   // Resposta comprimida: o Content-Length não é o tamanho lido, então não serve de referência.
-  const compressed = await driveServing([new Uint8Array(5)], { "content-length": "3", "content-encoding": "gzip" }).download(pdf("c"), new AbortController().signal, () => undefined);
+  const compressed = await driveServing([pdfBytes(5)], { "content-length": "3", "content-encoding": "gzip" }).download(pdf("c"), new AbortController().signal, () => undefined);
   assert.equal(compressed.size, 5);
 });
 
@@ -85,11 +89,11 @@ it("o Drive recusando os bytes de um arquivo é distinguido de falta de permiss�
 
 it("o mesmo arquivo não é baixado duas vezes ao mesmo tempo", async () => {
   let release!: () => void;
-  const drive = new GoogleDriveLibraryService("", async () => { await new Promise<void>(resolve => { release = resolve; }); return new Response(new Uint8Array(3)); }, "public-key", async () => null);
+  const drive = new GoogleDriveLibraryService("", async () => { await new Promise<void>(resolve => { release = resolve; }); return new Response(pdfBytes(5)); }, "public-key", async () => null);
   const first = drive.download(pdf("same"), new AbortController().signal, () => undefined);
   await rejectsWith(drive.download(pdf("same"), new AbortController().signal, () => undefined), "DOWNLOAD_ALREADY_RUNNING");
   await new Promise(resolve => setTimeout(resolve, 0)); release();
-  assert.equal((await first).size, 3);
+  assert.equal((await first).size, 5);
 });
 
 it("cada falha de download mostra o que aconteceu: acesso, rede, armazenamento, formato ou tamanho", () => {
@@ -97,7 +101,7 @@ it("cada falha de download mostra o que aconteceu: acesso, rede, armazenamento, 
   assert.equal(kind(new BookDownloadError("DOWNLOAD_HTTP_403", "DOWNLOADING", "b")), "access");
   assert.equal(kind(new BookDownloadError("DOWNLOAD_NOT_DOWNLOADABLE", "DOWNLOADING", "b")), "access");
   assert.equal(kind(new BookDownloadError("DOWNLOAD_TIMEOUT", "DOWNLOADING", "b")), "network");
-  assert.equal(kind(new BookDownloadError("DOWNLOAD_INCOMPLETE", "DOWNLOADING", "b")), "network");
+  assert.equal(kind(new BookDownloadError("DOWNLOAD_INCOMPLETE", "DOWNLOADING", "b")), "incomplete");
   assert.equal(kind(new BookDownloadError("INDEXEDDB_SAVE_FAILED", "SAVING", "b")), "storage");
   assert.equal(kind(new DOMException("cheio", "QuotaExceededError")), "storage");
   assert.equal(kind(new Error("Não há espaço disponível suficiente para importar este livro.")), "storage");

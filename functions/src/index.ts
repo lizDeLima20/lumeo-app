@@ -7,8 +7,11 @@ import { onMessagePublished } from "firebase-functions/v2/pubsub";
 import { defineSecret, defineString } from "firebase-functions/params";
 import { logger } from "firebase-functions";
 import { GoogleAuth } from "google-auth-library";
+import { randomUUID } from "node:crypto";
+import { assertAccountWritable, purchaseBlocked, emailGuardRef } from "./accountDeletion";
+export { requestAccountDeletion, accountDeletionStatus, processAccountDeletion } from "./accountDeletion";
 import {
-  PRODUCTS, belongsToAnotherAccount, evaluateLifetime, evaluateSubscription, hashEmail, hashToken, hotmartBuyerApproved, hotmartStatus, isNewerHotmartEvent, resolveEntitlement, shouldRecheckPlay,
+  PRODUCTS, accountTag, belongsToAnotherAccount, evaluateLifetime, evaluateSubscription, hashEmail, hashToken, hotmartBuyerApproved, hotmartStatus, isNewerHotmartEvent, resolveEntitlement, shouldRecheckPlay,
   type EntitlementRecord, type HotmartBuyer, type HotmartPurchase, type PlayProductPurchase, type PlaySubscription,
 } from "./entitlement";
 
@@ -51,6 +54,8 @@ interface PurchaseLink { uid: string; kind: Kind; productId: string; token: stri
 async function linkToken(uid: string, kind: Kind, productId: string, token: string): Promise<void> {
   const ref = db().collection("playPurchases").doc(hashToken(token));
   await db().runTransaction(async transaction => {
+    await assertAccountWritable(transaction, uid);
+    if (await purchaseBlocked(transaction, uid, token)) throw new HttpsError("failed-precondition", "DELETED_PURCHASE_REQUIRES_SUPPORT");
     const current = await transaction.get(ref);
     if (current.exists && current.get("uid") !== uid) throw new HttpsError("permission-denied", "PURCHASE_BELONGS_TO_ANOTHER_ACCOUNT");
     transaction.set(ref, { uid, kind, productId, token, updatedAt: FieldValue.serverTimestamp() } satisfies PurchaseLink, { merge: true });
@@ -75,10 +80,16 @@ async function storePurchase(uid: string, productId: string, token: string, read
   if (read.kind === "subscription") {
     const verdict = read.verdict;
     if (verdict.needsAck && verdict.productId) await ackSubscription(verdict.productId, token);
-    await ref.set({ playSubscriptions: { [tokenHash]: { productId: verdict.productId, expiresAt: verdict.expiresAt, active: verdict.active, state: verdict.state } }, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    await db().runTransaction(async transaction => {
+      if (await purchaseBlocked(transaction, uid, token)) return;
+      transaction.set(ref, { playSubscriptions: { [tokenHash]: { productId: verdict.productId, expiresAt: verdict.expiresAt, active: verdict.active, state: verdict.state } }, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    });
   } else {
     if (read.verdict.needsAck) await ackLifetime(productId, token);
-    await ref.set({ playLifetimes: { [tokenHash]: { productId, active: read.verdict.active } }, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    await db().runTransaction(async transaction => {
+      if (await purchaseBlocked(transaction, uid, token)) return;
+      transaction.set(ref, { playLifetimes: { [tokenHash]: { productId, active: read.verdict.active } }, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    });
   }
 }
 
@@ -91,7 +102,11 @@ async function refreshPurchase(uid: string, kind: Kind, productId: string, token
 async function refreshHotmart(uid: string, email: string | undefined, verified: boolean): Promise<void> {
   if (!email || !verified) return;
   const buyer = await db().collection("hotmartBuyers").doc(hashEmail(email)).get();
-  await db().collection("entitlements").doc(uid).set({ hotmart: { active: hotmartBuyerApproved(buyer.data() as HotmartBuyer | undefined) }, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  await db().runTransaction(async transaction => {
+    await assertAccountWritable(transaction, uid);
+    const blocked = (await transaction.get(emailGuardRef(hashEmail(email)))).exists;
+    transaction.set(db().collection("entitlements").doc(uid), { hotmart: { active: !blocked && hotmartBuyerApproved(buyer.data() as HotmartBuyer | undefined) }, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  });
 }
 
 async function entitlementOf(uid: string) {
@@ -136,7 +151,7 @@ export const getEntitlement = onCall(async request => {
   if (shouldRecheckPlay(resolveEntitlement(record), record?.playCheckedAt?.toMillis())) {
     const links = await db().collection("playPurchases").where("uid", "==", user.uid).limit(10).get();
     for (const link of links.docs) await refreshPurchase(user.uid, link.get("kind") as Kind, link.get("productId"), link.get("token")).catch(error => logger.warn("PLAY_REFRESH_FAILED", { reason: error instanceof Error ? error.message : "unknown" }));
-    if (!links.empty) await ref.set({ playCheckedAt: FieldValue.serverTimestamp() }, { merge: true });
+    if (!links.empty) await db().runTransaction(async transaction => { await assertAccountWritable(transaction, user.uid); transaction.set(ref, { playCheckedAt: FieldValue.serverTimestamp() }, { merge: true }); });
   }
   return entitlementOf(user.uid);
 });
@@ -160,7 +175,11 @@ export const playBillingNotifications = onMessagePublished(RTDN_TOPIC, async eve
   if (message.voidedPurchaseNotification) {
     // Refunded or charged back: this purchase (and only this one) stops giving Premium at once.
     const field = `${kind === "subscription" ? "playSubscriptions" : "playLifetimes"}.${hashToken(token)}.active`;
-    await db().collection("entitlements").doc(uid).update({ [field]: false, updatedAt: FieldValue.serverTimestamp() }).catch(() => undefined);
+    await db().runTransaction(async transaction => {
+      if (await purchaseBlocked(transaction, uid, token)) return;
+      const target = db().collection("entitlements").doc(uid);
+      if ((await transaction.get(target)).exists) transaction.update(target, { [field]: false, updatedAt: FieldValue.serverTimestamp() });
+    });
     logger.info("RTDN_VOIDED", { kind });
     return;
   }
@@ -182,6 +201,7 @@ export const hotmartWebhook = onRequest({ secrets: [HOTMART_HOTTOK] }, async (re
   const orderId = String(body.data?.purchase?.transaction ?? productId), at = Number(body.creation_date) || 0;
   const ref = db().collection("hotmartBuyers").doc(hashEmail(email));
   await db().runTransaction(async transaction => {
+    if ((await transaction.get(emailGuardRef(hashEmail(email)))).exists) return;
     const buyer = (await transaction.get(ref)).data() as HotmartBuyer | undefined;
     if (!isNewerHotmartEvent(buyer?.purchases?.[orderId], at)) return;
     const purchase: HotmartPurchase = { productId, status, event: String(body.event), at };
@@ -190,3 +210,8 @@ export const hotmartWebhook = onRequest({ secrets: [HOTMART_HOTTOK] }, async (re
   logger.info("HOTMART_EVENT", { status });
   response.status(200).json({ ok: true });
 });
+
+// The free plan's rewarded videos are NOT served from Firebase. They live in the Supabase Edge Function
+// "rewards" (supabase/functions/_shared/rewardsService.ts). The former Firebase version - never deployed,
+// with an old rule of 5 downloads per video - is kept for reference only in functions/legacy/, outside
+// src/, so `firebase deploy` can never publish it.

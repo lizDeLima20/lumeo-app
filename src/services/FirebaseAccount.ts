@@ -1,12 +1,13 @@
 import { Capacitor, registerPlugin, type Plugin } from "@capacitor/core";
 
 export interface FirebaseAccountUser { uid: string; email: string | null; displayName: string | null; photoUrl: string | null; }
-export interface FirebaseAccountState { configured: boolean; user?: FirebaseAccountUser; }
+export interface FirebaseAccountState { configured: boolean; user?: FirebaseAccountUser; deletionPending?: boolean; }
 
 interface FirebaseAccountPlugin extends Plugin {
   current(): Promise<FirebaseAccountState>;
   signInWithGoogle(): Promise<FirebaseAccountState>;
   signOut(): Promise<FirebaseAccountState>;
+  closeApp(): Promise<void>;
 }
 
 const NativeFirebaseAccount = registerPlugin<FirebaseAccountPlugin>("FirebaseAccount");
@@ -49,5 +50,10 @@ export class FirebaseAccount {
 
   public static async signOut(): Promise<void> {
     await NativeFirebaseAccount.signOut();
+  }
+
+  /** Closes the Android app (after signing out): opening it again asks for a new sign-in. */
+  public static async closeApp(): Promise<void> {
+    await NativeFirebaseAccount.closeApp();
   }
 }

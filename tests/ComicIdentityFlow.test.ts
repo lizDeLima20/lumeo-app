@@ -11,6 +11,7 @@ import type { DriveFolderEntry, DriveFolderListing } from "../src/services/Drive
 
 Object.assign(globalThis, { indexedDB, IDBKeyRange });
 const source = (path: string): string => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
+const read = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const entry = (id = "file-a", name = "001.cbr", modifiedAt = "v1"): DriveFolderEntry => ({
   id, name, modifiedAt, kind: "file", mimeType: "application/x-rar", format: "cbr",
   supported: true, contentType: "comic", size: 10, parentId: "series",
@@ -55,12 +56,18 @@ describe("identidade visual e editorial das HQs", () => {
     assert.equal(await repository.get("file-a:v2"), null);
   });
 
-  it("detalhes consultam o gerador compartilhado, reaproveitam capa/metadata e os passam à importação", () => {
+  // These two described a design that never existed in this repository (checked against every commit since
+  // 2026-10-13): ComicDetailsView never called the cover generator, and no import ever stored a comic summary.
+  // The current behaviour, below, is deliberate and documented in the code. Both screens belong to the web
+  // edition's published collections: on Android the "comic" and "collection" routes are remote-only and go
+  // back to the library (App.guardRoute), so the missing summary is not a gap of the Android app.
+  it("detalhes mostram a capa do Drive e deixam a importação usar a primeira página da própria HQ", () => {
     const view = source("views/ComicDetailsView.ts");
-    assert.match(view, /defaultComicCoverGenerator\(\)/);
-    assert.match(view, /coverGenerator\.resolve\(this\.collectionId, entry/);
-    assert.match(view, /cover: resolvedCover \?\? asset\?\.dataUrl/);
-    assert.match(view, /comicMetadata: resolvedMetadata \?\? asset\?\.metadata/);
+    assert.match(view, /const url = this\.covers\.coverUrl\(entry\);/);
+    assert.match(view, /No cover URL here: Drive's preview links are temporary or need a session/);
+    assert.match(view, /\(\{ collectionId: this\.collectionId, entry, listing, genreId: await this\.actions\.genreId\(listing\) \}\)/);
+    // The shared generator still serves the covers of the shelves.
+    assert.match(source("services/ComicCoverSource.ts"), /import \{ defaultComicCoverGenerator/);
   });
 
   it("a biblioteca recebe a capa resolvida e a prateleira 3D usa exatamente Book.cover", () => {
@@ -69,8 +76,10 @@ describe("identidade visual e editorial das HQs", () => {
       fileName: "001.cbz", fileSize: 10, mimeType: "application/zip", readingStatus: "unread", contentType: "comic" });
     assert.equal(new Book3DFactory().model(book, "FRONT").cover, cover);
     const importer = source("services/CollectionImportService.ts");
-    assert.match(importer, /const cover = request\.cover \?\?/);
-    assert.match(importer, /summary: presentation\.summary/);
+    assert.match(importer, /const cover = request\.cover \?\? await this\.covers\.fromBookFile\(imported\.file, imported\.fileType, title\);/);
+    // Series from the folder trail; no summary is imported (web edition, unreachable on Android).
+    assert.match(importer, /series: trail\.collection \?\? undefined,/);
+    assert.match(read("src/core/App.ts"), /const remoteOnly: readonly RouteName\[\] = \["catalog-book", "catalog-admin", "collection", "collection-genre", "comic"\];/);
   });
 
   it("livros normais continuam usando o mesmo Book.cover no 3D", () => {

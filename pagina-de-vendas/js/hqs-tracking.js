@@ -8,6 +8,19 @@ export const HQS_EVENT_PAYLOAD = Object.freeze({
   currency: "BRL",
 });
 
+export const HQS_US_EVENT_PAYLOAD = Object.freeze({
+  content_name: "Lumeo Comics",
+  content_category: "App",
+  value: 19.99,
+  currency: "USD",
+});
+
+export function resolveHqsEventPayload(documentRef = globalThis.document) {
+  return documentRef?.documentElement?.lang?.toLowerCase?.().startsWith("en")
+    ? HQS_US_EVENT_PAYLOAD
+    : HQS_EVENT_PAYLOAD;
+}
+
 export const CHECKOUT_SESSION_KEY = "lumeo:hqs:initiate-checkout:v1";
 const META_SCRIPT_URL = "https://connect.facebook.net/en_US/fbevents.js";
 
@@ -49,11 +62,12 @@ export function createMetaPixel({
   const fbq = createPixelQueue(windowRef);
   injectPixelScript(documentRef);
   fbq("init", normalizedId);
+  const eventPayload = resolveHqsEventPayload(documentRef);
 
   return {
     enabled: true,
     track(eventName, details = {}) {
-      fbq("track", eventName, { ...HQS_EVENT_PAYLOAD, ...details });
+      fbq("track", eventName, { ...eventPayload, ...details });
       return true;
     },
   };

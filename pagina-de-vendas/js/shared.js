@@ -3,8 +3,10 @@ import { hasAnalyticsConsent } from "./sales-consent.js";
 export const SALES_CONFIG = Object.freeze({
   productName: "Lumeo",
   price: 9.99,
+  hqsUsPrice: 19.99,
   livrosPrice: 9.99,
   currency: "BRL",
+  hqsUsCurrency: "USD",
   checkoutUrls: Object.freeze({
     livros: "https://pay.hotmart.com/U108112778D?off=fxd7x748&checkoutMode=10&utm_source=chatgpt.com&bid=1792550316944",
     hqs: "https://pay.hotmart.com/U108112778D?off=okhw2htf&checkoutMode=10",
@@ -15,7 +17,11 @@ export const SALES_CONFIG = Object.freeze({
 });
 
 export function trackSalesEvent(eventName, details = {}) {
-  const payload = { event: eventName, product: SALES_CONFIG.productName, price: globalThis.document?.body?.dataset?.salesCatalog === "livros" ? SALES_CONFIG.livrosPrice : SALES_CONFIG.price, ...details };
+  const catalog = globalThis.document?.body?.dataset?.salesCatalog;
+  const isUsHqs = catalog === "hqs" && globalThis.document?.documentElement?.lang?.toLowerCase?.().startsWith("en");
+  const price = catalog === "livros" ? SALES_CONFIG.livrosPrice : isUsHqs ? SALES_CONFIG.hqsUsPrice : SALES_CONFIG.price;
+  const currency = isUsHqs ? SALES_CONFIG.hqsUsCurrency : SALES_CONFIG.currency;
+  const payload = { event: eventName, product: SALES_CONFIG.productName, price, currency, ...details };
   if (hasAnalyticsConsent()) {
     window.dataLayer?.push(payload);
     if (typeof window.fbq === "function") window.fbq("trackCustom", eventName, payload);
@@ -23,23 +29,25 @@ export function trackSalesEvent(eventName, details = {}) {
   window.dispatchEvent(new CustomEvent("lumeo:sales-event", { detail: payload }));
 }
 
-export function money(value = SALES_CONFIG.price) {
-  return new Intl.NumberFormat("pt-BR", {
+export function money(value = SALES_CONFIG.price, currency = SALES_CONFIG.currency) {
+  const locale = globalThis.document?.documentElement?.lang?.toLowerCase?.().startsWith("en") ? "en-US" : "pt-BR";
+  return new Intl.NumberFormat(locale, {
     style: "currency",
-    currency: SALES_CONFIG.currency,
+    currency,
   }).format(value);
 }
 
 export function mountHeader(root) {
   if (!root) return;
+  const isEnglish = document.documentElement.lang.toLowerCase().startsWith("en");
   const wrapper = document.createElement("div");
   wrapper.className = "sales-header__inner";
   wrapper.innerHTML = `
     <a class="sales-brand" href="index-livros.html" aria-label="${SALES_CONFIG.productName}">
       <img src="assets/optimized/lumeo-logo.webp" alt="" width="160" height="160" />
-      <span>${SALES_CONFIG.productName}<small>Leia · Evolua · Transforme</small></span>
+      <span>${SALES_CONFIG.productName}<small>${isEnglish ? "Read · Grow · Transform" : "Leia · Evolua · Transforme"}</small></span>
     </a>
-    <button class="sales-header__cta" type="button" data-sales-cta>Quero acessar</button>`;
+    <button class="sales-header__cta" type="button" data-sales-cta>${isEnglish ? "Get access" : "Quero acessar"}</button>`;
   root.replaceChildren(wrapper);
 }
 
@@ -126,7 +134,8 @@ export function bindCommercialActions(scope = document) {
   if (whatsApp && whatsappNumber.length >= 10 && whatsappNumber.length <= 15) {
     whatsApp.hidden = false;
     whatsApp.addEventListener("click", () => {
-      const message = encodeURIComponent("Olá! Gostaria de tirar uma dúvida sobre o aplicativo Lumeo.");
+      const isEnglish = document.documentElement.lang.toLowerCase().startsWith("en");
+      const message = encodeURIComponent(isEnglish ? "Hi! I have a question about the Lumeo app." : "Olá! Gostaria de tirar uma dúvida sobre o aplicativo Lumeo.");
       window.open(`https://wa.me/${whatsappNumber}?text=${message}`, "_blank", "noopener");
     });
   }

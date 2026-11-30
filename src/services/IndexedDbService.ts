@@ -103,6 +103,17 @@ export class IndexedDbService {
     return this.request<T[]>(storeName, "readonly", (store) => store.getAll());
   }
 
+  /** Close our connection before deletion. Other tabs must close; do not report false success. */
+  public async destroy(): Promise<void> {
+    if (this.connection) (await this.connection).close();
+    this.connection = null;
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.deleteDatabase(this.databaseName);
+      request.onsuccess = () => resolve(); request.onerror = () => reject(request.error);
+      request.onblocked = () => reject(new Error("DATABASE_DELETE_BLOCKED"));
+    });
+  }
+
   private storageError(error: DOMException | null): Error {
     if (error?.name === "QuotaExceededError") return new Error("Espaço insuficiente para salvar este livro no dispositivo.");
     return error ?? new Error("Falha no armazenamento local.");

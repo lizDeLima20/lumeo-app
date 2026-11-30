@@ -64,7 +64,23 @@ public class NativeAudiobookPlugin extends Plugin {
     };
 
     @Override
-    public void load() { main.post(this::connect); }
+    public void load() { /* Connect lazily, only after Firebase sign-in. */ }
+
+    /**
+     * Sign-out (main thread): stops playback and lets go of the player's session. The session binds
+     * the playback service, and a bound service survives stopService, so without this the account's
+     * player - and the sign-out waiting for it - never ends.
+     */
+    void releaseForSignOut() {
+        main.removeCallbacks(tick);
+        waiting.clear();
+        if (controller != null) {
+            try { controller.stop(); controller.clearMediaItems(); } catch (RuntimeException ignored) { /* released below either way */ }
+            controller.release(); controller = null;
+        } else if (connecting != null) MediaController.releaseFuture(connecting);
+        connecting = null;
+        artworkSentFor = null;
+    }
 
     @Override
     protected void handleOnDestroy() {
@@ -76,6 +92,7 @@ public class NativeAudiobookPlugin extends Plugin {
 
     @PluginMethod
     public void open(PluginCall call) {
+        if (AccountPrivateData.blocked(getContext())) { call.reject("ACCOUNT_DELETION_PENDING"); return; }
         JSArray items = call.getArray("items");
         if (items == null || items.length() == 0) { call.reject("Nenhum capítulo para tocar.", "AUDIO_QUEUE_EMPTY"); return; }
         List<MediaItem> queue = new ArrayList<>();
@@ -85,6 +102,11 @@ public class NativeAudiobookPlugin extends Plugin {
                 JSONObject item = items.getJSONObject(index);
                 String id = item.getString("id"), uri = item.getString("uri");
                 if (!uri.startsWith("https://") && !uri.startsWith("file:")) throw new IllegalArgumentException("uri");
+                if (uri.startsWith("file:")) {
+                    java.io.File audio = new java.io.File(android.net.Uri.parse(uri).getPath()).getCanonicalFile();
+                    java.io.File own = AccountPrivateData.audioRoot(getContext()).getCanonicalFile();
+                    if (!audio.getPath().startsWith(own.getPath() + java.io.File.separator)) throw new IllegalArgumentException("OTHER_ACCOUNT_FILE");
+                }
                 MediaMetadata.Builder metadata = new MediaMetadata.Builder()
                     .setTitle(item.optString("title", ""))
                     .setArtist(item.optString("collection", ""))
@@ -107,7 +129,7 @@ public class NativeAudiobookPlugin extends Plugin {
         JSObject common = call.getObject("headers", new JSObject());
         AudiobookMedia.setHeaders(toMap(common), perUrl);
         final int start = Math.max(0, Math.min(queue.size() - 1, call.getInt("index", 0)));
-        final long position = Math.max(0, call.getLong("positionMs", 0L));
+        final long position = Math.max(0, millis(call, "positionMs"));
         final float speed = call.getFloat("speed", 1f);
         final boolean play = Boolean.TRUE.equals(call.getBoolean("play", true));
         withController(player -> {
@@ -132,17 +154,17 @@ public class NativeAudiobookPlugin extends Plugin {
     @PluginMethod public void pause(PluginCall call) { withController(player -> { player.pause(); call.resolve(state(player)); }); }
     @PluginMethod public void next(PluginCall call) { withController(player -> { if (player.hasNextMediaItem()) player.seekToNextMediaItem(); call.resolve(state(player)); }); }
     @PluginMethod public void previous(PluginCall call) { withController(player -> { if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem(); call.resolve(state(player)); }); }
-    @PluginMethod public void stop(PluginCall call) { withController(player -> { player.pause(); player.stop(); call.resolve(state(player)); }); }
+    @PluginMethod public void stop(PluginCall call) { withController(player -> { player.pause(); player.stop(); player.clearMediaItems(); call.resolve(state(player)); }); }
 
     @PluginMethod
     public void seekTo(PluginCall call) {
-        final long position = Math.max(0, call.getLong("positionMs", 0L));
+        final long position = Math.max(0, millis(call, "positionMs"));
         withController(player -> { player.seekTo(position); call.resolve(state(player)); });
     }
 
     @PluginMethod
     public void seekBy(PluginCall call) {
-        final long delta = call.getLong("deltaMs", 0L);
+        final long delta = millis(call, "deltaMs");
         withController(player -> {
             long duration = player.getDuration();
             long target = Math.max(0, player.getCurrentPosition() + delta);
@@ -161,6 +183,7 @@ public class NativeAudiobookPlugin extends Plugin {
     @PluginMethod
     public void savedPositions(PluginCall call) {
         JSObject items = new JSObject();
+        if (!canUseAccount()) { call.resolve(new JSObject().put("items", items)); return; }
         for (Map.Entry<String, String> entry : AudiobookMedia.savedPositions(getContext()).entrySet()) {
             String[] parts = entry.getValue().split(",");
             if (parts.length != 3) continue;
@@ -175,6 +198,7 @@ public class NativeAudiobookPlugin extends Plugin {
 
     @PluginMethod
     public void getState(PluginCall call) {
+        if (!canUseAccount()) { call.resolve(new JSObject().put("idle", true).put("playing", false)); return; }
         withController(player -> {
             JSObject value = state(player);
             String artwork = artwork(player.getMediaMetadata());
@@ -184,6 +208,7 @@ public class NativeAudiobookPlugin extends Plugin {
     }
 
     private void connect() {
+        if (!canUseAccount()) return;
         if (controller != null || connecting != null) return;
         SessionToken token = new SessionToken(getContext(), new ComponentName(getContext(), AudiobookPlaybackService.class));
         connecting = new MediaController.Builder(getContext(), token).buildAsync();
@@ -210,12 +235,23 @@ public class NativeAudiobookPlugin extends Plugin {
     }
 
     /** Runs on the main thread, once the session is connected. */
+    /** A number from the web layer. PluginCall.getLong answers only for values parsed as Long, and
+     *  JSON gives an Integer for anything that fits: a position of 15000 would read as 0. */
+    static long millis(PluginCall call, String name) { return asMillis(call.getData().opt(name)); }
+    static long asMillis(Object value) { return value instanceof Number ? ((Number) value).longValue() : 0L; }
+
     private void withController(Consumer<MediaController> action) {
         main.post(() -> {
+            if (!canUseAccount()) return;
             if (controller != null) { action.accept(controller); return; }
             waiting.add(action);
             connect();
         });
+    }
+
+    private boolean canUseAccount() {
+        try { return (com.google.firebase.auth.FirebaseAuth.getInstance().getCurrentUser() != null || AccountPrivateData.inPlayReview()) && !AccountPrivateData.blocked(getContext()); }
+        catch (RuntimeException error) { return false; }
     }
 
     private void emit() {

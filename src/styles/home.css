@@ -57,7 +57,18 @@
 .audiobook-collection-card[data-status=syncing] .audiobook-collection-card__count { color:var(--color-primary); }
 .audiobook-collection-card[data-status=error] .audiobook-collection-card__count { color:#e08a7c; }
 .audiobook-collection-card__title,.audiobook-collection-card__count { width:100%; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.audiobook-collection-card__title { font-size:.8rem; }
+/* Long folder names get two lines, then an ellipsis; the whole name is in the list's heading. */
+.audiobook-collection-card__title { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; white-space:normal; overflow-wrap:anywhere; font-size:.8rem; line-height:1.25; }
+/* Folders inside a source follow left to right, one level after the other: the first LP of each
+   level has a chevron in the gap before it, and the open folder's ancestors keep their disc out. */
+.audiobook-collection-card.is-level-start { position:relative; }
+.audiobook-collection-card.is-level-start::before { content:"›"; position:absolute; top:30%; left:-.82rem; color:var(--color-primary); font-size:1.35rem; font-weight:800; line-height:1; pointer-events:none; }
+.audiobook-collection-card.is-ancestor { color:color-mix(in srgb,var(--color-primary) 72%,var(--color-text)); }
+.audiobook-collection-card.is-ancestor .audiobook-lp__disc { transform:translateX(24%); }
+/* Where the open folder is: every ancestor is one touch away. */
+.audiobook-collection__path { display:flex; flex-wrap:wrap; gap:.35rem; min-width:0; margin:.65rem .75rem 0; }
+.audiobook-collection__step { min-height:2.25rem; max-width:100%; padding:.3rem .75rem; border:1px solid color-mix(in srgb,var(--color-primary) 40%,var(--color-border)); border-radius:999px; color:var(--color-primary); background:transparent; font-size:.78rem; line-height:1.25; text-align:left; overflow-wrap:anywhere; }
+.audiobook-collection__step::after { content:" ›"; color:var(--color-muted); }
 .audiobook-collection-card__count { color:var(--color-muted); font-size:.68rem; }
 /* The chapter list under the carousel opens and closes by height and fade (about half a
    second); closed, it takes no room and no touch (it is also inert). */
@@ -290,20 +301,111 @@
 /* Lumeo Premium. Same cards and colours as the rest of the app; the free plan's banner (a native
    view above the bottom navigation) keeps the page's last items visible through --lumeo-ad-height. */
 #app { padding-bottom: var(--lumeo-ad-height, 0px); }
-.premium-view { display: grid; gap: 1rem; padding-bottom: 2rem; }
-.premium-view__header { display: grid; gap: .35rem; }
+.premium-view { display: grid; gap: 1.25rem; padding-bottom: 2rem; }
+.premium-view__header { display: grid; gap: .4rem; }
 .premium-view__status { min-height: 1.2rem; margin: 0; color: var(--color-muted); font-weight: 700; }
 .premium-view__status.is-premium { color: var(--color-primary); }
 .premium-view__back { justify-self: start; }
-.premium-view__plans { display: grid; gap: .8rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }
-.premium-plan { display: grid; align-content: start; gap: .5rem; min-width: 0; padding: 1rem; border: 1px solid var(--color-border); border-radius: 1rem; background: var(--color-surface); }
-.premium-plan--annual { border-color: rgba(232, 194, 124, .45); }
-.premium-plan__name { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
-.premium-plan__text { margin: 0; color: var(--color-muted); font-size: .88rem; line-height: 1.45; overflow-wrap: anywhere; }
-.premium-plan__price { margin: .1rem 0 0; color: var(--color-primary); font-size: 1.15rem; font-weight: 850; }
-.premium-plan__current { margin: 0; color: var(--color-muted); font-size: .8rem; font-weight: 750; }
-.premium-plan__buy { width: 100%; margin-top: .3rem; }
+.premium-view__plans { display: grid; gap: 1rem; align-items: start; }
+/* The annual plan is a bound book: a dark cover in both themes, a spine and a ribbon bookmark. */
+.premium-plan { position: relative; display: grid; align-content: start; gap: .85rem; min-width: 0; padding: 1.35rem 1.25rem; border: 1px solid var(--color-border); border-radius: 1.15rem; background: var(--color-surface); box-shadow: 0 8px 22px rgba(30, 20, 60, .07); }
+.premium-plan__name { margin: 0; padding-right: 2rem; font: 700 1.25rem/1.2 Georgia, "Times New Roman", serif; overflow-wrap: anywhere; }
+.premium-plan__points { display: grid; gap: .5rem; margin: 0; padding: 0; list-style: none; font-size: .92rem; line-height: 1.4; }
+.premium-plan__points li { position: relative; padding-left: 1.5rem; overflow-wrap: anywhere; }
+.premium-plan__points li::before { content: "✓"; position: absolute; left: 0; top: 0; font-weight: 800; }
+.premium-plan__text { margin: 0; font-size: .8rem; line-height: 1.5; overflow-wrap: anywhere; }
+.premium-plan__current { justify-self: start; margin: 0; padding: .3rem .7rem; border-radius: 999px; font-size: .78rem; font-weight: 750; }
+.premium-plan--free { color: var(--color-text); padding-right: 1.75rem; }
+/* Page edges along the side of a closed book. */
+.premium-plan--free::after { content: ""; position: absolute; top: .9rem; right: .55rem; bottom: .9rem; width: .4rem; border-radius: 2px; background: repeating-linear-gradient(90deg, var(--color-border) 0 1px, transparent 1px 3px); pointer-events: none; }
+.premium-plan--free .premium-plan__points li { color: var(--color-muted); }
+.premium-plan--free .premium-plan__points li::before { color: var(--color-primary); }
+.premium-plan--free .premium-plan__current { border: 1px solid var(--color-border); color: var(--color-muted); }
+.premium-plan--annual { --premium-gold: #e8c27c; gap: 1rem; padding: 1.6rem 1.4rem 1.5rem 1.85rem; overflow: hidden; border-color: rgba(232, 194, 124, .55); color: #f7f2e6; background: linear-gradient(155deg, #33245f 0%, #1c1533 62%, #151026 100%); box-shadow: 0 16px 34px rgba(25, 14, 56, .32), inset 0 1px 0 rgba(255, 240, 205, .14); }
+.premium-plan--annual::before { content: ""; position: absolute; inset: 0 auto 0 0; width: .7rem; background: linear-gradient(90deg, #0e0a1b, #3a2a68 70%, rgba(232, 194, 124, .55)); pointer-events: none; }
+.premium-plan--annual::after { content: ""; position: absolute; top: 0; right: 1.2rem; width: 1rem; height: 2.5rem; background: linear-gradient(180deg, #f0d394, #c8953f); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%); pointer-events: none; }
+.premium-plan--annual .premium-plan__name { color: var(--premium-gold); font-size: 1.45rem; }
+.premium-plan__price { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .45rem; margin: 0; padding-bottom: .9rem; border-bottom: 1px solid rgba(232, 194, 124, .3); color: #d6cde6; font-size: .95rem; white-space: pre-wrap; }
+.premium-plan__amount { color: #fffaf0; font: 700 clamp(2rem, 9vw, 2.6rem)/1.1 Georgia, "Times New Roman", serif; overflow-wrap: anywhere; }
+.premium-plan--annual .premium-plan__points { font-size: 1rem; font-weight: 600; }
+.premium-plan--annual .premium-plan__points li::before { color: var(--premium-gold); }
+.premium-plan--annual .premium-plan__text { color: #c9c0dc; }
+.premium-plan--annual .premium-plan__current { border: 1px solid rgba(232, 194, 124, .55); color: var(--premium-gold); }
+.premium-plan__buy.button { width: 100%; min-height: 3.2rem; border: 0; border-radius: .85rem; color: #241a0b; background: linear-gradient(180deg, #f3d99f, #d8a94f); box-shadow: 0 8px 18px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255, 255, 255, .45); font-size: 1.05rem; font-weight: 800; }
+.premium-plan__buy.button:hover:not(:disabled) { color: #241a0b; background: linear-gradient(180deg, #f7e2b2, #e0b45f); }
+.premium-plan__buy.button:disabled { color: #4a3f2a; background: #a99a78; box-shadow: none; opacity: .7; cursor: not-allowed; }
+.premium-plan__buy.button:focus-visible { outline: 3px solid #fff3d6; outline-offset: 3px; }
 .premium-view__note { min-height: 1.2rem; margin: 0; color: var(--color-muted); font-size: .88rem; overflow-wrap: anywhere; }
 .premium-view__actions { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
 .premium-view__actions .button { flex: 1 1 14rem; min-width: 0; }
 .premium-view__terms { margin: 0; color: var(--color-muted); font-size: .75rem; line-height: 1.45; }
+@media (min-width: 44rem) {
+  .premium-view { max-width: 58rem; }
+  .premium-view__plans { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 1.25rem; }
+}
+
+/* The free plan's banner. Fixed bars of the page move up with it; while reading, nothing is laid out
+   again: what sits in the free space below the page steps aside for as long as the banner is there. */
+.audiobook-miniplayer { bottom: calc(5rem + env(safe-area-inset-bottom, 0px) + var(--lumeo-ad-height, 0px)); }
+.reader--ad-visible .reflow-sheet__number, .reader--ad-visible .open-book-page__number, .reader--ad-visible .reader-progress, .reader--ad-visible .comic-progress { visibility: hidden; }
+.drive-details .drive-details__page { height: calc(100% - var(--lumeo-ad-height, 0px)); }
+/* Rewarded-ad offers ("Adicionar link", "Baixar livro"...): compact, an X to close, purple Continuar, gold Premium. */
+.reward-dialog__panel { display: grid; gap: .7rem; width: min(22.5rem, 100%) !important; padding: 1.05rem 1.05rem 1rem !important; }
+.reward-dialog__panel p { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
+.reward-dialog__head { display: flex; align-items: flex-start; gap: .5rem; }
+.reward-dialog__title { flex: 1; min-width: 0; margin: .35rem 0 0; font-size: 1.12rem; line-height: 1.25; overflow-wrap: anywhere; }
+.reward-dialog__close { flex: none; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; margin: -.3rem -.4rem 0 0; border: 0; border-radius: 50%; color: var(--color-muted); background: transparent; font-size: 1.5rem; line-height: 1; }
+.reward-dialog__close:hover { color: var(--color-text); background: var(--color-primary-soft); }
+.reward-dialog__body { color: var(--color-muted); font-size: .95rem; }
+.reward-dialog__panel p.reward-dialog__detail { color: var(--color-muted); font-size: .78rem; text-align: center; }
+.reward-dialog__actions { display: grid; gap: .55rem; margin-top: .15rem; }
+.reward-dialog__actions .button { width: 100%; min-width: 0; min-height: 2.9rem; }
+.reward-dialog__continue { font-size: 1rem; }
+.reward-dialog__premium { display: flex; align-items: center; justify-content: center; gap: .6rem; padding-block: .5rem; border: 1px solid rgba(184, 137, 44, .55); color: #6b4a0e; background: linear-gradient(180deg, #f8e7b6, #e9c874); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55); }
+.reward-dialog__premium:hover { background: linear-gradient(180deg, #fbeec6, #e2bd5e); }
+.reward-dialog__crown { flex: none; width: 1.35rem; height: 1.35rem; color: #9a6c12; }
+.reward-dialog__premium-label { display: grid; justify-items: start; line-height: 1.15; text-align: left; }
+.reward-dialog__premium-label strong { font-size: .98rem; }
+.reward-dialog__premium-label small { font-size: .74rem; font-weight: 650; opacity: .82; }
+:root[data-theme="dark"] .reward-dialog__premium { border-color: rgba(230, 199, 122, .5); color: #f3dc9d; background: linear-gradient(180deg, rgba(230, 199, 122, .2), rgba(201, 163, 79, .1)); box-shadow: none; }
+:root[data-theme="dark"] .reward-dialog__premium:hover { background: linear-gradient(180deg, rgba(230, 199, 122, .28), rgba(201, 163, 79, .16)); }
+:root[data-theme="dark"] .reward-dialog__crown { color: #e6c77a; }
+@media (max-width: 20rem) { .reward-dialog__panel { padding: .9rem .85rem .85rem !important; } }
+
+/* MP3 files added from the phone. */
+.audiobooks-local { display: grid; gap: .4rem; margin-bottom: .75rem; }
+.audiobooks-empty .audiobooks-local { margin: .6rem 0 0; }
+.audiobooks-add-local { width: 100%; }
+.audiobooks-local-notice { margin: 0; color: var(--color-muted); font-size: .88rem; line-height: 1.4; text-align: center; overflow-wrap: anywhere; }
+.audiobooks-local-notice:empty { display: none; }
+.audiobook-full-player__chapter.is-local { display: grid; grid-template-columns: minmax(0, 1fr) 2.75rem; align-items: center; gap: .25rem; }
+.audiobook-full-player__chapter-remove { width: 2.75rem; height: 2.75rem; padding: 0; border: 0; border-radius: 50%; color: var(--audio-muted, currentColor); background: transparent; }
+
+/* The player's panel is dark in both themes: the controls take the gold of the play button, not the theme's text colour. */
+.audiobook-main-player__controls button.audiobook-control:not(.audiobook-control--toggle), .audiobook-full-player__controls button.audiobook-control:not(.audiobook-control--toggle) { color: var(--audio-gold); }
+.audiobook-main-player__controls button.audiobook-control:disabled, .audiobook-full-player__controls button.audiobook-control:disabled { opacity: .45; }
+.audiobook-full-player__chapter button:not(.audiobook-full-player__chapter-remove) { color: var(--audio-cream); }
+.audiobook-full-player__chapter small { color: var(--audio-muted); }
+.audiobook-full-player__chapter-action { color: var(--audio-gold); }
+.audiobook-full-player__chapter button.audiobook-full-player__chapter-remove { display: grid; place-items: center; width: 2.75rem; padding: 0; color: var(--audio-gold); }
+
+/* Holding a track or a folder: the finger selects nothing, and Android shows no menu of its own. */
+.long-press { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.audiobook-delete__danger { color: #fff; background: #b3261e; }
+
+/* Narrow cards (small phones, large system font): the card never grows past the screen and the
+   five controls share its width, shrinking with it but never below a usable touch size. */
+.audiobook-main-player { grid-template-columns: minmax(0, 1fr); }
+.audiobook-main-player__controls, .audiobook-full-player__controls { grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 3.6rem) repeat(2, minmax(0, 1fr)); }
+.audiobook-main-player__controls button.audiobook-control, .audiobook-full-player__controls button.audiobook-control { width: min(2.75rem, 100%); min-width: 2.25rem; height: auto; aspect-ratio: 1; }
+.audiobook-main-player__controls button.audiobook-control--toggle, .audiobook-full-player__controls button.audiobook-control--toggle { width: min(3.35rem, 100%); min-width: 2.6rem; height: auto; aspect-ratio: 1; }
+
+/* "Conteúdo anterior: …" / "Próximo conteúdo: …": discreet links under a folder's chapters (and in the
+   full player's list) to the folders of the same source just before and after, in the shelf's order. */
+.audiobook-content-link { display: flex; list-style: none; margin: .55rem 0 0; padding: 0; }
+.audiobook-content-link--next { justify-content: flex-end; }
+.audiobook-content-link__button { display: inline-flex; align-items: center; gap: .35rem; max-width: 100%; min-height: 2.75rem; padding: .35rem .2rem; border: 0; background: transparent;
+  color: var(--color-muted); font: 700 .82rem/1.25 system-ui, sans-serif; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.audiobook-content-link__button:hover, .audiobook-content-link__button:focus-visible { color: var(--color-text); }
+.audiobook-content-link--next .audiobook-content-link__button::after { content: "›"; font-size: 1.15rem; line-height: 1; }
+.audiobook-content-link--previous .audiobook-content-link__button::before { content: "‹"; font-size: 1.15rem; line-height: 1; }

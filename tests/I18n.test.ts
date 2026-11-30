@@ -91,10 +91,18 @@ describe("I18nManager", () => {
       "reader.scan.original", "reader.scan.normal", "reader.pagination.reflow", "storage.local",
       // "Lumeo Premium" is the product's name in every language.
       "drawer.premium", "premium.title",
+      // "WhatsApp" is a brand name (sharing a finished work).
+      "share.via.whatsapp",
+      // "Beta" (the Studio's tag) is the same word in English.
+      "studio.hub.beta",
     ]);
     const ES_LEGITIMATE_MATCHES = new Set([
+      // Estúdio Lumeo: Spanish words identical to the Portuguese ones ("Cancelar", "Conectar IA", "Capítulo {number}", "Modelo"...).
+      "studio.ai.cancel", "studio.ai.connect", "studio.ai.connected", "studio.ai.discard", "studio.ai.disconnect", "studio.ai.model",
+      "studio.book.addChapter", "studio.book.chapter", "studio.book.chapters", "studio.comic.addPage", "studio.comic.page",
+      "studio.comic.previousPage", "studio.hub.beta", "studio.hub.open", "studio.project.titleLabel",
       // Product name, and Spanish words identical to the Portuguese ones ("Restaurar compras", "Compras verificadas").
-      "drawer.premium", "premium.title", "premium.annual", "premium.restore", "premium.restored",
+      "share.via.whatsapp", "ads.offer.continue", "share.sheet.cancel", "share.folder.confirmNo", "share.folder.confirmYes", "drawer.premium", "premium.title", "premium.annual", "premium.restore", "premium.restored", "ads.video.cancel",
       "google.title", "externalLibrary.title", "externalLibrary.settings", "externalLibrary.cancel", "externalLibrary.open",
       "import.remote.format", "import.remote.openExisting", "import.processing.library", "ui.comic.arc",
       "ui.catalog.sources.catalogFound", "ui.navigation.library", "ui.navigation.settings", "ui.book.edit", "ui.book.format",

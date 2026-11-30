@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { AdsController } from "../src/monetization/AdsController";
@@ -57,6 +58,17 @@ it("o preço do Billing fica intacto, em qualquer moeda e com a interface em qua
   }
 });
 
+it("preço e moeda só vêm do Billing: nada fixo, nada deduzido do idioma, de IP ou de VPN", () => {
+  const plugin = readFileSync("android/app/src/main/java/com/lumeo/reader/LumeoBillingPlugin.java", "utf8");
+  assert.match(plugin, /\.put\("price", recurring\.getFormattedPrice\(\)\)\.put\("currencyCode", recurring\.getPriceCurrencyCode\(\)\)/);
+  const view = readFileSync("src/views/PremiumView.ts", "utf8"), manager = readFileSync("src/monetization/PremiumManager.ts", "utf8"), config = readFileSync("src/monetization/MonetizationConfig.ts", "utf8");
+  for (const source of [view, manager, config, plugin]) {
+    assert.doesNotMatch(source, /R\$\s?\d|US\$\s?\d|€\s?\d|\d\s?€|\d+[.,]99\b/, "sem preço fixo");
+    assert.doesNotMatch(source, /navigator\.language|Intl\.NumberFormat|timeZone|getCountry|getSimCountryIso|ipapi|geoip/i, "sem moeda deduzida");
+  }
+  assert.doesNotMatch(manager + view, /localStorage|StorageService|sessionStorage/, "preço nunca fica guardado para reaparecer depois");
+});
+
 it("a data de validade segue o idioma da interface", () => {
   const iso = "2027-03-05T12:00:00Z";
   assert.equal(premiumDate(iso, "pt-BR"), "5 de março de 2027");
@@ -72,7 +84,7 @@ it("sem oferta, o motivo é dito e nenhum preço é inventado", async () => {
   const t = (key: string) => key;
   assert.equal(purchaseError({ code: "OFFER_NOT_ALLOWED" }, t), "premium.noOffer");
   assert.equal(purchaseError({ code: "PRODUCT_NOT_LOADED" }, t), "premium.noOffer");
-  assert.equal(purchaseError({ code: "BILLING_UNAVAILABLE_3" }, t), "premium.unavailable");
+  assert.equal(purchaseError({ code: "BILLING_UNAVAILABLE_3" }, t), "premium.billingError");
 });
 
 it("sem conexão, uma assinatura que passou da data volta ao plano gratuito; dentro do prazo continua", async () => {
@@ -137,18 +149,18 @@ function adsFake(prepared = { enabled: true, canRequestAds: true, privacyOptions
 }
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const root = () => { const vars = new Map<string, string>(); return { vars, element: { style: { setProperty: (key: string, value: string) => vars.set(key, value) } } as unknown as HTMLElement }; };
-Object.assign(globalThis, { document: { querySelector: () => ({ getBoundingClientRect: () => ({ height: 64 }) }) } });
+Object.assign(globalThis, { document: { querySelector: (selector: string) => selector.includes("mobile-bottom-navigation") ? { getBoundingClientRect: () => ({ height: 64 }) } : null } });
 
 it("o banner aparece só para o plano gratuito, nas telas de navegação e com consentimento", async () => {
   const premium = new PremiumManager(billing({ premium: false }).plugin as never); await premium.start();
   const ads = adsFake(), page = root(), controller = new AdsController(premium, ads.plugin as never, page.element);
   await controller.start();
-  for (const route of ["reader", "comic", "audiobooks", "settings", "premium"]) { controller.routeChanged(route); await tick(); assert.equal(controller.shouldShow(), false, route); }
+  for (const route of ["reader", "comic", "settings", "premium", "import"]) { controller.routeChanged(route); await tick(); assert.equal(controller.shouldShow(), false, route); }
   controller.routeChanged("library"); await tick();
   assert.equal(controller.shouldShow(), true); assert.ok(ads.calls.includes("show")); assert.equal(page.vars.get("--lumeo-ad-height"), "60px");
   controller.routeChanged("reader"); await tick();
   assert.equal(ads.calls.at(-1), "hide"); assert.equal(page.vars.get("--lumeo-ad-height"), "0px");
-  assert.deepEqual([...MONETIZATION.adRoutes], ["home", "library", "explore"]);
+  assert.deepEqual([...MONETIZATION.adRoutes], ["library", "genre", "explore", "book", "audiobooks"]);
 });
 
 it("se o leitor abre enquanto o banner carrega, o banner sai em seguida", async () => {
@@ -162,17 +174,44 @@ it("se o leitor abre enquanto o banner carrega, o banner sai em seguida", async 
   assert.equal(ads.calls.at(-1), "hide"); assert.equal(page.vars.get("--lumeo-ad-height"), "0px");
 });
 
-it("com Premium o banner é destruído; sem consentimento ou sem IDs reais ele nunca aparece", async () => {
+it("com Premium não há banner em tela nenhuma (decisão de 2026-11-26); sem consentimento ou sem IDs reais ele também nunca aparece", async () => {
   const premium = new PremiumManager(billing({ premium: true, source: "hotmart" }).plugin as never); await premium.start();
   const ads = adsFake(), controller = new AdsController(premium, ads.plugin as never, root().element);
-  await controller.start(); controller.routeChanged("library"); await tick();
-  assert.equal(controller.shouldShow(), false); assert.equal(ads.calls.includes("show"), false); assert.ok(ads.calls.includes("destroy"));
+  await controller.start();
+  for (const route of ["library", "genre", "explore", "book", "audiobooks"]) { controller.routeChanged(route); await tick(); assert.equal(controller.shouldShow(), false, route); }
+  assert.equal(ads.calls.includes("show"), false, "nenhum banner pedido ao SDK");
   for (const prepared of [{ enabled: true, canRequestAds: false, privacyOptionsRequired: false }, { enabled: false, canRequestAds: false, privacyOptionsRequired: false }]) {
     const free = new PremiumManager(billing({ premium: false }).plugin as never); await free.start();
     const fake = adsFake(prepared), blocked = new AdsController(free, fake.plugin as never, root().element);
     await blocked.start(); blocked.routeChanged("library"); await tick();
     assert.equal(blocked.shouldShow(), false); assert.equal(fake.calls.includes("show"), false);
   }
+});
+
+it("conta Premium não passa pelo consentimento do Google nem inicia o SDK de anúncios: ela não vê anúncios", async () => {
+  const premium = new PremiumManager(billing({ premium: true, source: "play_subscription", expiresAt: new Date(Date.now() + 86_400_000).toISOString() }).plugin as never); await premium.start();
+  let prepared = 0; const ads = { ...adsFake().plugin, prepare: async () => { prepared++; return { enabled: true, canRequestAds: true, privacyOptionsRequired: false }; } };
+  const controller = new AdsController(premium, ads as never, root().element);
+  await controller.start(); controller.routeChanged("library"); await tick(); await tick();
+  assert.equal(prepared, 0, "nenhum formulário de consentimento nem SDK para o Premium");
+  assert.equal(await controller.privacyOptionsAvailable(), false);
+});
+
+it("plano gratuito: consentimento e SDK uma vez só; banner nas telas de navegação", async () => {
+  const free = new PremiumManager(billing({ premium: false }).plugin as never); await free.start();
+  let prepared = 0; const ads = { ...adsFake().plugin, prepare: async () => { prepared++; return { enabled: true, canRequestAds: true, privacyOptionsRequired: false }; } };
+  const controller = new AdsController(free, ads as never, root().element);
+  await controller.start(); controller.routeChanged("library"); await tick();
+  assert.equal(prepared, 1, "consent first (UMP), then the SDK - once");
+  await controller.videos.ensureReady(); assert.equal(prepared, 1, "never twice");
+  assert.equal(controller.shouldShow(), true);
+});
+
+it("banner em audiobooks e sinopses; em configurações e na tela Premium, não; nos leitores só quando o leitor pede", async () => {
+  const premium = new PremiumManager(billing({ premium: false }).plugin as never); await premium.start();
+  const controller = new AdsController(premium, adsFake().plugin as never, root().element); await controller.start();
+  for (const route of ["library", "genre", "explore", "book", "audiobooks"]) { controller.routeChanged(route); assert.equal(controller.shouldShow(), true, route); }
+  for (const route of ["settings", "premium", "reader", "privacy", "import"]) { controller.routeChanged(route); assert.equal(controller.shouldShow(), false, route); }
 });
 
 it("mensagens: cancelar não mostra erro; estados Premium dizem a origem", () => {

@@ -8,7 +8,7 @@ import { ReaderNavigationController, type NavigationReason } from "./ReaderNavig
 import { ReadingProgressService } from "./ReadingProgressService";
 import { ReaderSettingsManager } from "./ReaderSettingsManager";
 import type { ReadingProgress } from "../repositories/ReadingProgressRepository";
-import type{LimaDocument}from"../lima/LimaDocument";import type{LimaDocumentRepository}from"../repositories/LimaDocumentRepository";
+import{getDocument}from"pdfjs-dist";import{NativeNetworkDiagnostics}from"../services/NativeNetworkDiagnostics";import{pdfTextReadable}from"./reflow/DocumentTypeDetector";import{PdfTextExtractor}from"./reflow/PdfTextExtractor";import type{LimaDocument}from"../lima/LimaDocument";import{LimaConversionManager}from"../lima/LimaConversionManager";import{imageResumePage,limaForReading}from"./LimaRecovery";import type{LimaDocumentRepository}from"../repositories/LimaDocumentRepository";
 
 export class ReaderFileMissingError extends Error {}
 export class EpubReaderUnavailableError extends Error {}
@@ -42,8 +42,21 @@ export class ReaderManager {
     this.navigation = new ReaderNavigationController(this.engine.totalPages, (page, reason) => this.renderPage(page, reason));
     await this.navigation.initialize(restored?.currentPage ?? 1); return this.book;
   }
-  public async openImageReader(bookId:string,canvas:HTMLCanvasElement,getStageSize:()=>ReaderStageSize,passwordProvider:PasswordProvider,onPageChange:(state:ReaderPageState)=>void):Promise<Book>{const book=await this.books.get(bookId);if(!book)throw new ReaderFileMissingError("Livro não encontrado na biblioteca local.");const blob=await this.files.get(bookId);if(!blob)throw new ReaderFileMissingError("O arquivo PDF não está mais disponível neste dispositivo.");this.book=book;this.imageCanvas=canvas;this.stageSize=getStageSize;this.onPageChange=onPageChange;await this.imageEngine.open(blob,passwordProvider);const restored=await this.progress.restoreProgress(bookId);this.navigation=new ReaderNavigationController(this.imageEngine.totalPages,(page,reason)=>this.renderImagePage(page,reason));await this.navigation.initialize(restored?.currentPage??1);return book;}
-  public async source(bookId:string):Promise<ReaderSource>{const book=await this.books.get(bookId);if(!book)throw new ReaderFileMissingError("Livro não encontrado na biblioteca local.");const blob=await this.files.get(bookId);if(!blob)throw new ReaderFileMissingError("O arquivo não está mais disponível neste dispositivo.");return{book,blob,progress:await this.progress.restoreProgress(bookId),lima:await this.limaDocuments?.get(bookId)??null};}
+  public async openImageReader(bookId:string,canvas:HTMLCanvasElement,getStageSize:()=>ReaderStageSize,passwordProvider:PasswordProvider,onPageChange:(state:ReaderPageState)=>void):Promise<Book>{const book=await this.books.get(bookId);if(!book)throw new ReaderFileMissingError("Livro não encontrado na biblioteca local.");const blob=await this.files.get(bookId);if(!blob)throw new ReaderFileMissingError("O arquivo PDF não está mais disponível neste dispositivo.");this.book=book;this.imageCanvas=canvas;this.stageSize=getStageSize;this.onPageChange=onPageChange;await this.imageEngine.open(blob,passwordProvider);const restored=await this.progress.restoreProgress(bookId);this.navigation=new ReaderNavigationController(this.imageEngine.totalPages,(page,reason)=>this.renderImagePage(page,reason));await this.navigation.initialize(imageResumePage(restored));return book;}
+  public async source(bookId:string):Promise<ReaderSource>{const book=await this.books.get(bookId);if(!book)throw new ReaderFileMissingError("Livro não encontrado na biblioteca local.");const blob=await this.files.get(bookId);if(!blob)throw new ReaderFileMissingError("O arquivo não está mais disponível neste dispositivo.");return{book,blob,progress:await this.progress.restoreProgress(bookId),lima:await this.limaFor(book,blob)};}
+  private async limaFor(book:Book,blob:Blob):Promise<LimaDocument|null>{
+    const documents=this.limaDocuments,books=this.books;
+    const lima=await limaForReading(book,blob,documents,documents?(value,file)=>new LimaConversionManager(documents,books).convert(value,file):async()=>undefined);
+    // A PDF's text edition from before the coverage rule may hold only its typed pages ("Boca do
+    // Inferno": page 1 of a scanned book); such a PDF is read from the file, every page whole.
+    return lima&&book.fileType==="pdf"&&!await ReaderManager.pdfKeepsText(blob)?null:lima;
+  }
+  private static async pdfKeepsText(blob:Blob):Promise<boolean>{
+    const task=getDocument({data:await blob.arrayBuffer()});
+    try{const check=await pdfTextReadable(await task.promise,document=>new PdfTextExtractor().extract(document));NativeNetworkDiagnostics.log("READER_PDF_CHECK",{pages:check.pages,detected:check.detected,coverage:check.coverage===null?null:Math.round(check.coverage*1000)/1000,readable:check.readable,bytes:blob.size});return check.readable;}
+    catch(error){NativeNetworkDiagnostics.log("READER_PDF_CHECK",{failed:error instanceof Error?error.name:"unknown",bytes:blob.size});return true;}// unreadable here: the reader keeps its text edition, as before
+    finally{await task.destroy().catch(()=>undefined);}
+  }
   public async saveReflow(book:Book,page:number,total:number,logicalOffset:number,reachedEnd=false,location?:string):Promise<Book>{this.book=await this.progress.saveProgress(book,page,total,reachedEnd,location??`logical:${logicalOffset}`);return this.book;}
   public async saveDocumentCapability(book:Book,capability:{documentMode:Book["documentMode"];textCapability:Book["textCapability"];limaCapability:Book["limaCapability"]}):Promise<Book>{const value=new DocumentCapabilityMetadataService().apply(book,capability);await this.books.save(value);return value;}
 

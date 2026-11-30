@@ -36,6 +36,9 @@
 .account-gate__status[data-kind=error]{color:#e08a7c}
 .account-gate__status[data-kind=info]{color:var(--color-muted)}
 .account-gate__note{margin:0;padding-top:.85rem;border-top:1px solid var(--color-border);color:var(--color-muted);font-size:.8rem;line-height:1.45}
+.account-gate__review{width:100%}
+.account-gate__review summary{display:flex;align-items:center;justify-content:center;gap:.4rem;min-height:2.75rem;color:var(--color-primary);font-size:.95rem;font-weight:700;cursor:pointer}
+.account-gate__review-form{display:grid;gap:.75rem;margin-top:.5rem;text-align:left}
 /* First-use language choice: the sign-in card, with one option per language. */
 .language-choice__options{display:grid;gap:.6rem;width:100%}
 .language-choice__option{display:flex;align-items:center;gap:.75rem;width:100%;min-height:3.25rem;padding:.75rem 1rem;border:1px solid var(--color-border);border-radius:.95rem;background:var(--color-surface);color:var(--color-text);font:inherit;font-size:1rem;font-weight:650;text-align:left;cursor:pointer}

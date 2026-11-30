@@ -15,6 +15,19 @@ export const GEOMETRY = {
   },
 };
 
+export const GEOMETRY_US = {
+  mobile: {
+    art: [941, 1672],
+    tablet: { source: [720, 546], points: [[128, 747], [660, 833], [678, 1250], [69, 1183]] },
+    phone: { source: [360, 830], points: [[697, 811], [899, 782], [887, 1273], [668, 1264]] },
+  },
+  desktop: {
+    art: [1672, 941],
+    tablet: { source: [720, 546], points: [[810, 254], [1335, 347], [1363, 762], [747, 686]] },
+    phone: { source: [360, 830], points: [[1389, 326], [1598, 301], [1577, 788], [1356, 778]] },
+  },
+};
+
 function solveLinearSystem(matrix, values) {
   const size = values.length;
   const rows = matrix.map((row, index) => [...row, values[index]]);
@@ -78,11 +91,12 @@ export function mountHqsArtHero() {
   const tablet = hero?.querySelector(".hqs-art-hero__tablet-screen");
   const phone = hero?.querySelector(".hqs-art-hero__phone-screen");
   if (!hero || !tablet || !phone) return;
+  const isEnglish = document.documentElement.lang.toLowerCase().startsWith("en");
 
   let lastSignature = "";
   const update = () => {
     const mode = window.innerWidth >= ART_BREAKPOINT ? "desktop" : "mobile";
-    const geometry = GEOMETRY[mode];
+    const geometry = (isEnglish ? GEOMETRY_US : GEOMETRY)[mode];
     const bounds = hero.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
     const signature = `${mode}:${bounds.width.toFixed(3)}:${bounds.height.toFixed(3)}`;
@@ -93,7 +107,8 @@ export function mountHqsArtHero() {
     applyProjection(tablet, geometry.tablet, scaleX, scaleY);
     applyProjection(phone, geometry.phone, scaleX, scaleY);
     // Só a moldura do modo visível baixa a arte: a do outro modo fica com display: none.
-    const overlay = hero.querySelector(`.hqs-art-hero__frame-overlay--${mode} image[data-href]`);
+    const overlayMode = isEnglish ? `us-${mode}` : mode;
+    const overlay = hero.querySelector(`.hqs-art-hero__frame-overlay--${overlayMode} image[data-href]`);
     if (overlay && !overlay.getAttribute("href")) overlay.setAttribute("href", overlay.dataset.href);
     hero.dataset.artMode = mode;
   };
@@ -110,7 +125,9 @@ export function mountHqsArtHero() {
       video.play().catch(() => {});
     });
   };
-  if (!art || art.complete) loadHeroVideos();
+  if (isEnglish) {
+    // A arte US já contém a cena Bubble Zoom dentro dos aparelhos.
+  } else if (!art || art.complete) loadHeroVideos();
   else {
     art.addEventListener("load", loadHeroVideos, { once: true });
     art.addEventListener("error", loadHeroVideos, { once: true });

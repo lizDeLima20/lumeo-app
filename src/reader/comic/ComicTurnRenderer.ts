@@ -51,8 +51,11 @@ export class ComicTurnRenderer {
     if (geometry.mode === "spread") this.gutter(context, geometry, pages.left !== null, pages.right !== null, palette);
   }
 
-  public drawTurn(geometry: ComicGeometry, plan: ComicTurnPlan, fold: ComicFold, bitmaps: ComicBitmaps, theme: ComicTheme): void {
-    const context = this.begin(geometry, theme); if (!context) return;
+  /** `strained`: the device is struggling to keep up (ComicReadingPace) - only while the leaf
+   *  moves, the pages are resampled with the plain filter. They are drawn at about their own size,
+   *  so in motion it does not show; the page at rest is always drawn with the best one. */
+  public drawTurn(geometry: ComicGeometry, plan: ComicTurnPlan, fold: ComicFold, bitmaps: ComicBitmaps, theme: ComicTheme, strained = false): void {
+    const context = this.begin(geometry, theme, strained); if (!context) return;
     const palette = PALETTES[theme];
     const left = ComicLayout.slot(geometry, "left"), right = ComicLayout.slot(geometry, "right");
     const spread = geometry.mode === "spread";
@@ -135,10 +138,10 @@ export class ComicTurnRenderer {
     context.restore();
   }
 
-  private begin(geometry: ComicGeometry, theme: ComicTheme): CanvasRenderingContext2D | null {
+  private begin(geometry: ComicGeometry, theme: ComicTheme, strained = false): CanvasRenderingContext2D | null {
     const context = this.context; if (!context) return null;
     context.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
-    context.imageSmoothingEnabled = true; context.imageSmoothingQuality = "high";
+    context.imageSmoothingEnabled = true; context.imageSmoothingQuality = strained ? "low" : "high";
     context.fillStyle = PALETTES[theme].stage;
     context.fillRect(0, 0, geometry.width, geometry.height);
     return context;

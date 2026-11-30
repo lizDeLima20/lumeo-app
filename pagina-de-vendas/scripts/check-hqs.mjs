@@ -18,6 +18,7 @@ const marqueeJs = read("js/hqs-marquee.js");
 const demoCss = read("css/hqs-demo-compact.css");
 const finalCtaCss = read("css/hqs-final-cta.css");
 const hqsJs = read("js/hqs.js");
+const hqsI18nJs = read("js/hqs-i18n.js");
 const mobileCtaJs = read("js/mobile-cta.js");
 const trackingJs = read("js/hqs-tracking.js");
 const trackingConfigJs = read("js/hqs-tracking-config.js");
@@ -39,6 +40,24 @@ test("headline da hero é a copy escolhida", () => {
   assert.equal(normalizeText(headline), "Depois que você vê suas HQs no Lumeo, não quer voltar atrás.");
   assert.match(html, /Organize, visualize e leia sua coleção com uma experiência muito mais envolvente no Android\./);
   assert.match(html, /De R\$ 39,99 por <span data-sales-price>R\$ 9,99<\/span>/);
+});
+
+test("versão em inglês americano preserva a página brasileira e as integrações", () => {
+  assert.match(html, /window\.__LUMEO_SALES_LOCALE__ = locale/);
+  assert.match(html, /\?lang=en-US|URLSearchParams\(location\.search\)\.get\("lang"\)/);
+  assert.match(hqsJs, /localizeHqsPage\(\);\s*mountHeader/);
+  assert.match(hqsI18nJs, /Once you read your comics on Lumeo, you won't want to go back\./);
+  assert.match(html, /lumeo-hqs-us-bubble-zoom-mobile-v1\.webp/);
+  assert.match(html, /lumeo-hqs-us-bubble-zoom-desktop-v1\.webp/);
+  assert.match(premiumHeroCss, /data-sales-locale="en-US"[\s\S]*?\.hqs-art-hero__tablet-screen[\s\S]*?display: none/);
+  assert.match(hqsI18nJs, /GET LUMEO \+ BONUSES/);
+  assert.match(hqsI18nJs, /Payment terms will be shown at checkout before you confirm your purchase\./);
+  assert.match(hqsI18nJs, /querySelector\("\.sales-testimonials"\)\?\.remove\(\)/);
+  assert.doesNotMatch(hqsI18nJs, /HAPPY READERS|testimonialCopy|DISCOVER LUMEO COMICS/);
+  assert.match(sharedJs, /hqsUsPrice: 19\.99/);
+  assert.match(sharedJs, /hqsUsCurrency: "USD"/);
+  assert.match(hqsJs, /money\(displayedPrice, displayedCurrency\)/);
+  assert.doesNotMatch(hqsI18nJs, /checkoutUrls|fbq\(|Meta Pixel ID/);
 });
 
 test("hero sem altura baseada na viewport", () => {
@@ -288,7 +307,7 @@ const {
   mountHqsTracking,
 } = trackingModule;
 
-function createTrackingEnvironment({ pixelId = "TEST-PIXEL", checkoutUrl = "", storageMap = new Map(), hasConsent = () => true } = {}) {
+function createTrackingEnvironment({ pixelId = "TEST-PIXEL", checkoutUrl = "", storageMap = new Map(), hasConsent = () => true, lang = "pt-BR" } = {}) {
   const scripts = [];
   const documentListeners = new Map();
   const windowListeners = new Map();
@@ -302,7 +321,7 @@ function createTrackingEnvironment({ pixelId = "TEST-PIXEL", checkoutUrl = "", s
   }
   FakeObserver.instances = [];
   const documentRef = {
-    documentElement: { scrollHeight: 1200, scrollTop: 0 },
+    documentElement: { scrollHeight: 1200, scrollTop: 0, lang },
     head: { append: (node) => scripts.push(node) },
     createElement: (tagName) => ({ tagName, async: false, src: "" }),
     getElementsByTagName: () => [],
@@ -398,6 +417,18 @@ test("Pixel de teste injeta script assíncrono e envia PageView uma vez", () => 
   environment.cleanup();
 });
 
+test("Pixel da página HQs US envia US$ 19,99", () => {
+  const environment = createTrackingEnvironment({ lang: "en-US" });
+  const pageView = environment.calls().find((call) => call[0] === "track" && call[1] === "PageView");
+  assert.deepEqual(pageView[2], {
+    content_name: "Lumeo Comics",
+    content_category: "App",
+    value: 19.99,
+    currency: "USD",
+  });
+  environment.cleanup();
+});
+
 test("Pixel fica bloqueado até consentimento explícito", () => {
   const environment = createTrackingEnvironment({ hasConsent: () => false });
   assert.equal(environment.scripts.length, 0);
@@ -480,6 +511,8 @@ test("assets otimizados do hero existem e respeitam a meta", () => {
     "assets/tutorials/hqs/lumeo-hqs-phone-poster.webp",
     "assets/optimized/lumeo-hqs-hero-mobile-approved.webp",
     "assets/optimized/lumeo-hqs-hero-desktop-approved.webp",
+    "assets/optimized/lumeo-hqs-us-bubble-zoom-mobile-v1.webp",
+    "assets/optimized/lumeo-hqs-us-bubble-zoom-desktop-v1.webp",
   ];
   assets.forEach((asset) => {
     assert.equal(existsSync(resolve(pageRoot, asset)), true, `Asset ausente: ${asset}`);

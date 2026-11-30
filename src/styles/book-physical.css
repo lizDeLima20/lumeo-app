@@ -361,3 +361,46 @@
 @property --physical-height { syntax: "<length>"; inherits: true; initial-value: 13.8rem; }
 .book-3d.book-3d--physical.book-3d--ratio-shift { transition: --lit-front 800ms cubic-bezier(.20,.72,.18,1), --physical-height 220ms ease-out; }
 @media (prefers-reduced-motion: reduce) { .book-3d.book-3d--physical.book-3d--ratio-shift { transition: none; } }
+
+/* ── Compact shelves with golden plates (2026-11) ─────────────────────────────────────────────
+   Between one board and the next row there was ~180 px on a phone - nearly another row: the
+   space under the board (2.3rem, where only its shadow needs ~1rem), the library's 3.25rem gap
+   between sections and a heading line above every shelf. The heading is now a small gilt plate on
+   the board's front edge, the gap between shelves is .75rem, and the space under the board keeps
+   just its shadow. Book size, perspective, the room the focused book rises into (the track's top
+   padding) and the tap to open stay exactly as they were. */
+.library>.genre-shelf+.genre-shelf{margin-top:-2.5rem}
+.shelf-stage{--shelf-board-bottom:.35rem;--shelf-board-front:1.01rem}
+.shelf-stage:has(.book-3d--physical){--shelf-board-bottom:1.3rem;--shelf-board-front:1.9rem;padding-bottom:1rem}
+.shelf-stage:has(.book-3d--physical) .shelf-board{bottom:var(--shelf-board-bottom)}
+.shelf-stage--plaque{position:relative}
+.shelf-stage .shelf-plaque{position:absolute;z-index:6;bottom:calc(var(--shelf-board-bottom) + var(--shelf-board-front) / 2);left:50%;display:inline-flex;align-items:baseline;gap:.38rem;width:auto;max-width:calc(100% - 2.4rem);min-height:0;margin:0;padding:.14rem .7rem .16rem;transform:translate(-50%,50%);overflow:hidden;
+  border:1px solid rgba(94,66,24,.78);border-radius:.24rem;color:#3a2810;cursor:pointer;
+  /* Brushed brass, not mirror gold: a soft vertical sheen and a darker rim. */
+  background:linear-gradient(180deg,#ecd9a8 0%,#d6b571 36%,#b8934d 55%,#c9a862 76%,#e0c690 100%);
+  box-shadow:inset 0 1px rgba(255,250,230,.82),inset 0 -1px rgba(104,72,24,.55),0 1px 1.5px rgba(30,14,4,.55);
+  font:600 .74rem/1.15 Georgia,"Times New Roman",serif;letter-spacing:.03em;text-align:center;text-shadow:0 1px rgba(255,243,212,.5);white-space:nowrap;pointer-events:auto}
+.shelf-stage .shelf-plaque--start{left:1.2rem;transform:translateY(50%)}
+.shelf-stage .shelf-plaque--end{left:auto;right:1.2rem;transform:translateY(50%)}
+.shelf-stage .shelf-plaque__name{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.shelf-stage .shelf-plaque__count{flex:none;font-size:.62rem;font-weight:500;opacity:.8}
+.shelf-stage h3.shelf-plaque{cursor:default}
+.shelf-stage button.shelf-plaque:focus-visible{outline:2px solid #f3d58c;outline-offset:2px}
+/* Two plates on one board (a comics genre and its first collection) share it. */
+.shelf-stage .shelf-plaque--start,.shelf-stage .shelf-plaque--end{max-width:calc(50% - 1.6rem)}
+
+/* A book brought forward stands in front of its board's plate. The plate (z-index 6) sits on the
+   board's front edge; the books live in the shelf's viewport (z-index 1, its own stacking context:
+   perspective). While a book is forward, coming back or opening, that viewport rises above the plate,
+   so in the area where they meet the book covers the plate. At rest no book reaches the plate, so
+   nothing changes; a tap on the plate then (the book back) opens or renames the shelf as before. */
+.shelf-stage:has(.book-card--selected,.book-card--returning,.book-card--activating)>.book-shelf__viewport{z-index:7}
+/* Its soft shadow on the brass, only under the book (BookShelf.shadePlaques measures where it stands):
+   light at the plate's top edge, gone before the middle of the letters, so the name stays legible. */
+.shelf-stage .shelf-plaque{isolation:isolate}
+.shelf-stage .shelf-plaque::after{position:absolute;inset:0;z-index:1;content:"";border-radius:inherit;pointer-events:none;opacity:0;
+  background:radial-gradient(var(--book-shadow-w,40%) 130% at var(--book-shadow-x,50%) -18%,rgba(36,20,6,.36) 0%,rgba(36,20,6,.16) 45%,rgba(36,20,6,0) 78%);
+  transition:opacity .5s cubic-bezier(.20,.72,.18,1)}
+.shelf-stage .shelf-plaque[data-book-shadow]::after{opacity:1}
+.shelf-stage .shelf-plaque>span{position:relative;z-index:2}
+@media(prefers-reduced-motion:reduce){.shelf-stage .shelf-plaque::after{transition-duration:120ms}}

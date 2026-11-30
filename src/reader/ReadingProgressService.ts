@@ -2,6 +2,18 @@ import { Book } from "../models/Book";
 import { BookRepository } from "../repositories/BookRepository";
 import { ReadingProgressRepository, type ReadingProgress } from "../repositories/ReadingProgressRepository";
 
+/** Sent once when a book or a comic becomes finished for the first time, with only its local id
+ *  (ShareInvite offers to share that work). It never leaves the app. */
+export const READING_FINISHED_EVENT = "lumeo:reading-finished";
+/** The person asked, from the "Leitura concluída" page, to share the work they just finished. */
+export const SHARE_WORK_EVENT = "lumeo:share-work";
+/** Every time a reading is completed - the first time and again on a later read - for the share
+ *  invitation (ShareInvite decides what to show; its own rules keep it rare). Local id only. */
+export function announceReadingCompleted(bookId: string): void {
+  globalThis.dispatchEvent?.(new CustomEvent<ReadingFinishedDetail>(READING_FINISHED_EVENT, { detail: { bookId } }));
+}
+export interface ReadingFinishedDetail { bookId: string; }
+
 export class ReadingProgressService {
   public constructor(private readonly progress: ReadingProgressRepository, private readonly books: BookRepository) {}
   public calculateProgress(currentPage: number, totalPages: number): number {
@@ -16,6 +28,8 @@ export class ReadingProgressService {
       createdAt: book.createdAt, updatedAt: new Date(), currentLocation: logicalLocation??String(currentPage), progressPercent, collectionId: book.collectionId,
       conversionStatus:book.conversionStatus,availability:book.availability,volume:book.volume,summary:book.summary,description:book.description,publicationYear:book.publicationYear,series:book.series,documentMode:book.documentMode,textCapability:book.textCapability,limaCapability:book.limaCapability,offlineAvailability:book.offlineAvailability,contentType:book.contentType,collectionPath:book.collectionPath,catalogBookId:book.catalogBookId,source:book.source });
     await Promise.all([this.progress.save({ bookId: book.id, currentPage, totalPages, currentLocation: logicalLocation??String(currentPage), progressPercent, updatedAt: new Date().toISOString() }), this.books.save(updated)]);
+    // Only the first time a book or comic becomes finished (ShareInvite), with its local id only.
+    if (readingStatus === "finished" && book.readingStatus !== "finished") globalThis.dispatchEvent?.(new CustomEvent<ReadingFinishedDetail>(READING_FINISHED_EVENT, { detail: { bookId: book.id } }));
     return updated;
   }
 }

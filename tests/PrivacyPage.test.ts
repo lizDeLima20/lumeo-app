@@ -10,7 +10,7 @@ describe("política de privacidade", () => {
     assert.match(router, /"privacy"/);
     assert.match(app, /publicRoutes[^\n]+"privacy"/);
     assert.doesNotMatch(app, /href = "\/privacy"/);
-    assert.match(view, /Última atualização: outubro de 2026/);
+    assert.match(view, /Última atualização: 24 de novembro de 2026/);
     assert.match(view, /não vende dados pessoais/);
   });
 });

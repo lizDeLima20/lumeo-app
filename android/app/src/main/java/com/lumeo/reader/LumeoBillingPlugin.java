@@ -27,24 +27,28 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
-import com.google.firebase.functions.FirebaseFunctions;
-import com.google.firebase.functions.FirebaseFunctionsException;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Lumeo Premium through Google Play Billing. Prices and products come from Play (nothing is
- * hard-coded here); every purchase is sent to the Cloud Function verifyPlayPurchase, which reads
- * Google Play, acknowledges it and stores the entitlement. Premium is what the server answers;
- * this device only keeps the last answer for use while offline.
+ * hard-coded here); every purchase is sent to Lumeo's server (LumeoServer: the Supabase function
+ * premium/verify), which reads Google Play, acknowledges it and stores the entitlement. Premium is
+ * what the server answers; this device only keeps the last answer for use while offline. No
+ * purchase starts while the server says it cannot confirm purchases (premium/health).
  */
 @CapacitorPlugin(name = "LumeoBilling")
 public class LumeoBillingPlugin extends Plugin implements PurchasesUpdatedListener {
     private static final String TAG = "LumeoBilling";
-    private static final String REGION = "southamerica-east1";
     private static final String PREFS = "lumeo_premium";
     private BillingClient client;
     private final Map<String, ProductDetails> details = new HashMap<>();
@@ -152,6 +156,16 @@ public class LumeoBillingPlugin extends Plugin implements PurchasesUpdatedListen
         if (product == null) { call.reject("Produto não carregado.", "PRODUCT_NOT_LOADED"); return; }
         if (!sellable(product, offerToken)) { call.reject("Oferta não disponível para novas compras.", "OFFER_NOT_ALLOWED"); return; }
         if (purchaseCall != null) { call.reject("Já existe uma compra em andamento.", "PURCHASE_IN_PROGRESS"); return; }
+        // Nothing is sold while the server cannot confirm it: Play would charge, then refund three
+        // days later with no Premium in between. The screen checks too; this is the last word.
+        LumeoServer.call(getContext(), "/premium/health", new JSONObject(), false, (health, code, message) -> {
+            if (health == null || !health.optBoolean("purchasesEnabled", false)) { call.reject("As assinaturas estão temporariamente indisponíveis.", "SIGN_IN_REQUIRED".equals(message) ? "SIGN_IN_REQUIRED" : "PURCHASES_PAUSED"); return; }
+            if (purchaseCall != null) { call.reject("Já existe uma compra em andamento.", "PURCHASE_IN_PROGRESS"); return; }
+            launch(call, product, offerToken, user);
+        });
+    }
+
+    private void launch(PluginCall call, ProductDetails product, String offerToken, FirebaseUser user) {
         connected(() -> {
             BillingFlowParams.ProductDetailsParams.Builder item = BillingFlowParams.ProductDetailsParams.newBuilder().setProductDetails(product).setOfferToken(offerToken);
             BillingFlowParams params = BillingFlowParams.newBuilder()
@@ -188,27 +202,28 @@ public class LumeoBillingPlugin extends Plugin implements PurchasesUpdatedListen
     /** Sends one purchase to the server; the server acknowledges it and answers with the entitlement.
      *  `then` runs afterwards whatever the answer (used to verify several in turn). */
     private void verify(Purchase purchase, PluginCall call, Runnable then) {
-        String productId = purchase.getProducts().isEmpty() ? "" : purchase.getProducts().get(0);
-        ProductDetails product = details.get(productId);
-        String kind = product != null && BillingClient.ProductType.SUBS.equals(product.getProductType()) ? "subscription" : (productId.contains("lifetime") ? "lifetime" : "subscription");
-        Map<String, Object> data = new HashMap<>();
-        data.put("productId", productId); data.put("purchaseToken", purchase.getPurchaseToken()); data.put("kind", kind);
-        FirebaseFunctions.getInstance(REGION).getHttpsCallable("verifyPlayPurchase").call(data).addOnCompleteListener(task -> {
-            if (task.isSuccessful()) {
-                JSObject entitlement = entitlement(task.getResult().getData());
+        LumeoServer.call(getContext(), "/premium/verify", purchaseJson(purchase), false, (value, code, message) -> {
+            if (code == null) {
+                JSObject entitlement = entitlement(value);
                 remember(entitlement);
                 notifyListeners("premium", entitlement);
                 if (call != null) { call.resolve(entitlement); call.release(getBridge()); }
-                if (then != null) then.run();
             } else {
-                Exception error = task.getException();
-                String code = error instanceof FirebaseFunctionsException ? ((FirebaseFunctionsException) error).getCode().name() : "VERIFY_FAILED";
                 Log.w(TAG, "billing.verify failed " + code);
                 // Not acknowledged: Play refunds it after three days if the server never confirms it.
                 if (call != null) { call.reject("Não foi possível confirmar a compra agora.", "VERIFY_" + code); call.release(getBridge()); }
-                if (then != null) then.run();
             }
+            if (then != null) then.run();
         });
+    }
+
+    /** One purchase as the server reads it: product, token and kind (the token is only ever sent to Lumeo's server). */
+    private JSONObject purchaseJson(Purchase purchase) {
+        String productId = purchase.getProducts().isEmpty() ? "" : purchase.getProducts().get(0);
+        ProductDetails product = details.get(productId);
+        String kind = product != null && BillingClient.ProductType.SUBS.equals(product.getProductType()) ? "subscription" : (productId.contains("lifetime") ? "lifetime" : "subscription");
+        try { return new JSONObject().put("productId", productId).put("purchaseToken", purchase.getPurchaseToken()).put("kind", kind); }
+        catch (JSONException error) { return new JSONObject(); }
     }
 
     /** Owned purchases (subscriptions and lifetime) as Play reports them on this device. */
@@ -232,10 +247,24 @@ public class LumeoBillingPlugin extends Plugin implements PurchasesUpdatedListen
     @PluginMethod
     public void restore(PluginCall call) { restoreAll(call); }
 
-    /** Every owned purchase goes to the server; the answer is the entitlement after all of them. */
+    /** Every owned purchase goes to the server in one request; the answer is the entitlement after all of them. */
     private void restoreAll(PluginCall call) {
         if (call == null) return;
-        connected(() -> owned(purchases -> verifyEach(purchases, 0, () -> entitlementFromServer(call))), call);
+        connected(() -> owned(purchases -> {
+            if (purchases.isEmpty()) { entitlementFromServer(call); return; }
+            JSONArray list = new JSONArray();
+            for (Purchase purchase : purchases.subList(0, Math.min(purchases.size(), 10))) list.put(purchaseJson(purchase));
+            JSONObject body = new JSONObject();
+            try { body.put("purchases", list); } catch (JSONException ignored) { /* a fresh object always accepts it */ }
+            LumeoServer.call(getContext(), "/premium/restore", body, false, (value, code, message) -> {
+                if (code != null) { Log.w(TAG, "premium.restore failed " + code); offline(call); return; }
+                logRestore(value);
+                JSObject entitlement = entitlement(value);
+                remember(entitlement);
+                notifyListeners("premium", entitlement);
+                finish(call, entitlement);
+            });
+        }), call);
     }
 
     /**
@@ -248,18 +277,99 @@ public class LumeoBillingPlugin extends Plugin implements PurchasesUpdatedListen
         if (FirebaseAuth.getInstance().getCurrentUser() == null) { entitlementFromServer(call); return; }
         connected(() -> owned(purchases -> {
             List<Purchase> unconfirmed = new ArrayList<>();
-            for (Purchase purchase : purchases) if (!purchase.isAcknowledged()) unconfirmed.add(purchase);
-            verifyEach(unconfirmed, 0, () -> entitlementFromServer(call));
-        }), code -> entitlementFromServer(call));
+            int renewing = 0;
+            for (Purchase purchase : purchases) { if (!purchase.isAcknowledged()) unconfirmed.add(purchase); if (purchase.isAutoRenewing()) renewing++; }
+            // What Google Play on this phone holds (counts only: never a token).
+            Log.i(TAG, "premium.play owned=" + purchases.size() + " unconfirmed=" + unconfirmed.size() + " renewing=" + renewing);
+            verifyEach(unconfirmed, 0, () -> entitlementFromServer(call, purchases));
+        }), code -> { Log.w(TAG, "premium.play unavailable " + code); entitlementFromServer(call); });
     }
 
-    private void entitlementFromServer(PluginCall call) {
+    private void entitlementFromServer(PluginCall call) { entitlementFromServer(call, null); }
+
+    /** Set once a launch has sent Play's purchases to the server by itself (see below): never twice. */
+    private boolean restoredThisLaunch = false;
+
+    private void entitlementFromServer(PluginCall call, List<Purchase> owned) {
         if (FirebaseAuth.getInstance().getCurrentUser() == null) { call.resolve(cached()); return; }
-        FirebaseFunctions.getInstance(REGION).getHttpsCallable("getEntitlement").call().addOnCompleteListener(task -> {
-            if (task.isSuccessful()) { JSObject value = entitlement(task.getResult().getData()); remember(value); call.resolve(value); }
-            else { JSObject offline = cached(); offline.put("offline", true); call.resolve(offline); }
-            // Calls kept alive for the purchase sheet end here (harmless for the others).
-            call.release(getBridge());
+        LumeoServer.call(getContext(), "/premium/entitlement", new JSONObject(), false, (value, code, message) -> {
+            if (code != null) { Log.w(TAG, "premium.server unavailable " + code); offline(call); return; }
+            JSObject entitlement = entitlement(value);
+            Log.i(TAG, "premium.server premium=" + entitlement.optBoolean("premium", false) + " source=" + entitlement.getString("source"));
+            // Google Play on this phone still has a purchase the server does not count for this account
+            // (confirmed before this server knew it, or verified on another backend): it is sent once per
+            // launch, as "Restaurar compras" would. The server checks it with Google Play and its owner;
+            // nothing on the phone grants Premium.
+            if (!entitlement.optBoolean("premium", false) && owned != null && !owned.isEmpty() && !restoredThisLaunch) {
+                restoredThisLaunch = true; restoreOwned(call, owned, entitlement); return;
+            }
+            remember(entitlement);
+            finish(call, entitlement);
+        });
+    }
+
+    /** Sends Play's purchases to /premium/restore; without an answer, the server's previous one stands. */
+    private void restoreOwned(PluginCall call, List<Purchase> purchases, JSObject previous) {
+        JSONArray list = new JSONArray();
+        for (Purchase purchase : purchases.subList(0, Math.min(purchases.size(), 10))) list.put(purchaseJson(purchase));
+        JSONObject body = new JSONObject();
+        try { body.put("purchases", list); } catch (JSONException ignored) { /* a fresh object always accepts it */ }
+        LumeoServer.call(getContext(), "/premium/restore", body, false, (value, code, message) -> {
+            if (code != null) { Log.w(TAG, "premium.restore failed " + code); remember(previous); finish(call, previous); return; }
+            logRestore(value);
+            JSObject entitlement = entitlement(value);
+            remember(entitlement);
+            notifyListeners("premium", entitlement);
+            finish(call, entitlement);
+        });
+    }
+
+    /** Why each purchase was or was not counted (status codes such as EXPIRED or PURCHASE_BELONGS_TO_ANOTHER_ACCOUNT). */
+    private void logRestore(JSONObject value) {
+        JSONArray results = value == null ? null : value.optJSONArray("results");
+        StringBuilder statuses = new StringBuilder();
+        for (int i = 0; results != null && i < results.length(); i++) { JSONObject item = results.optJSONObject(i); if (item != null) statuses.append(i == 0 ? "" : ",").append(item.optString("status")); }
+        Log.i(TAG, "premium.restore premium=" + (value != null && value.optBoolean("premium", false)) + " results=" + statuses);
+    }
+
+    /**
+     * Without the server's answer: the last one, marked offline. A subscription the server confirmed
+     * that passes its date during the outage stays for up to 7 days while Google Play on this phone
+     * still shows that very purchase, acknowledged and renewing (PremiumOfferRules.graceUntil).
+     */
+    private void offline(PluginCall call) {
+        JSObject last = cached(); last.put("offline", true);
+        long expires = PremiumOfferRules.parseIso(last.getString("expiresAt")), now = System.currentTimeMillis();
+        boolean lapsed = last.optBoolean("premium", false) && "play_subscription".equals(last.getString("source")) && expires > 0 && now >= expires && now < expires + PremiumOfferRules.OFFLINE_GRACE_MS;
+        if (!lapsed) { finish(call, last); return; }
+        Set<String> confirmed = new HashSet<>();
+        JSONArray hashes = last.optJSONArray("confirmed");
+        for (int i = 0; hashes != null && i < hashes.length(); i++) confirmed.add(hashes.optString(i));
+        connected(() -> owned(purchases -> {
+            boolean renewing = false;
+            for (Purchase purchase : purchases) {
+                if (purchase.isAcknowledged() && purchase.isAutoRenewing() && purchase.getProducts().contains(PremiumOfferRules.SUBSCRIPTION_ID)
+                    && confirmed.contains(PremiumOfferRules.tokenHash(purchase.getPurchaseToken()))) renewing = true;
+            }
+            long until = PremiumOfferRules.graceUntil(expires, System.currentTimeMillis(), renewing);
+            if (until > 0) { last.put("expiresAt", PremiumOfferRules.isoOf(until)); last.put("grace", true); }
+            finish(call, last);
+        }), code -> finish(call, last));
+    }
+
+    /** Calls kept alive for the purchase sheet end here (harmless for the others). */
+    private void finish(PluginCall call, JSObject value) {
+        call.resolve(value);
+        call.release(getBridge());
+    }
+
+    /** Whether the server can confirm purchases now. The Premium screen sells nothing otherwise. */
+    @PluginMethod
+    public void health(PluginCall call) {
+        LumeoServer.call(getContext(), "/premium/health", new JSONObject(), false, (value, code, message) -> {
+            boolean enabled = value != null && value.optBoolean("purchasesEnabled", false);
+            String reason = enabled ? "" : value != null ? value.optString("reason", "PAUSED") : message;
+            call.resolve(new JSObject().put("purchasesEnabled", enabled).put("reason", reason));
         });
     }
 
@@ -276,14 +386,14 @@ public class LumeoBillingPlugin extends Plugin implements PurchasesUpdatedListen
         call.resolve();
     }
 
-    private JSObject entitlement(Object data) {
+    private JSObject entitlement(JSONObject data) {
         JSObject value = new JSObject();
-        if (data instanceof Map) {
-            Map<?, ?> map = (Map<?, ?>) data;
-            value.put("premium", Boolean.TRUE.equals(map.get("premium")));
-            value.put("source", map.get("source") == null ? null : String.valueOf(map.get("source")));
-            value.put("expiresAt", map.get("expiresAt") == null ? null : String.valueOf(map.get("expiresAt")));
-        } else value.put("premium", false);
+        value.put("premium", data != null && data.optBoolean("premium", false));
+        value.put("source", data == null || data.isNull("source") ? null : data.optString("source"));
+        value.put("expiresAt", data == null || data.isNull("expiresAt") ? null : data.optString("expiresAt"));
+        // Hashes of the subscriptions the server confirmed: the only ones the offline grace may carry.
+        JSONArray confirmed = data == null ? null : data.optJSONArray("confirmed");
+        value.put("confirmed", confirmed == null ? new JSONArray() : confirmed);
         value.put("checkedAt", System.currentTimeMillis());
         return value;
     }

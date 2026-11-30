@@ -2,6 +2,7 @@ import type { Book } from "../../../models/Book";
 import { ComicConversionService } from "./ComicConversionService";
 import { ComicPdfConverter } from "./ComicPdfConverter";
 import { ComicArchiveConverter } from "./ComicArchiveConverter";
+import { ComicReadingPace } from "../ComicReadingPace";
 
 /** Foreground preparation of downloaded comics. The converter checkpoints each page in
  * IndexedDB; on restart the local library supplies the queue and completed pages resume.
@@ -11,6 +12,9 @@ export class ComicPreparationQueue {
   private active: AbortController | null = null;
   private timer = 0;
   private started = false;
+  /** A cooldown between pages: preparing the library ahead of time must not warm the phone up
+   *  before the reader even opens a comic (and nothing runs while the app is hidden). */
+  private readonly pace = new ComicReadingPace();
 
   public constructor(private readonly books: () => Promise<readonly Book[]>,
     private readonly file: (id: string) => Promise<Blob | null>,
@@ -52,6 +56,7 @@ export class ComicPreparationQueue {
         signal: controller.signal,
         onPageStarted: () => { if (document.hidden || this.reading()) controller.abort(); controller.signal.throwIfAborted(); },
         onPageReady: async () => { await new Promise<void>(resolve => window.setTimeout(resolve, 40)); },
+        pace: (pageIndex, stage) => this.pace.ready(pageIndex, [], stage, controller.signal),
       });
       this.pending.delete(id);
     } catch (error) {

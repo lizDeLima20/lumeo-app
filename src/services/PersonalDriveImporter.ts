@@ -11,6 +11,8 @@ import type { CoverService } from "./CoverService";
 import { resolvePersonalDriveGenre } from "./PersonalDriveGenreResolver";
 import { I18nManager } from "../i18n/I18nManager";
 import { driveShelfPath, shelfForDriveFolder, type DriveShelfTarget } from "./DriveShelves";
+import { retitledCatalogBooks, titleIsStorageName } from "./DriveCatalogTitles";
+import type { GoogleDriveLibraryEntry } from "../external/GoogleDriveLibraryRepository";
 
 /** Imports only files the signed-in Google account can read. No cookies, server proxy or
  * catalogue is involved. Folder names are copied into local genres and never written back. */
@@ -48,12 +50,20 @@ export class PersonalDriveImporter {
   public async importListedFile(file: GoogleLibraryFile, genre: string, signal: AbortSignal,
     contentType: BookContentType = "book",
     progress: (done: number, total: number | null, name: string, percent?: number | null) => void,
-    shelf?: DriveShelfTarget | null): Promise<Book> {
+    shelf?: DriveShelfTarget | null, displayTitle?: string): Promise<Book> {
     await this.drive.prepare(); if (!this.drive.authorized) await this.drive.connect();
     // The listed entry already carries its final genre (resolved while listing, or a catalog
     // folder's exact name); resolving again would rename a catalog genre on download. A link
     // shelved by its folders (see DriveShelves) goes to the shelf linked to its folder instead.
-    return this.importFile(file, genre.trim() || "Sem gênero", signal, progress, 0, 1, contentType, shelf ?? undefined);
+    return this.importFile(file, genre.trim() || "Sem gênero", signal, progress, 0, 1, contentType, shelf ?? undefined, displayTitle);
+  }
+
+  /** Downloaded books of Lumeo catalogs still named by their file (bk_<hash>) take the catalog's title;
+   *  only the title is saved (see DriveCatalogTitles). */
+  public async retitleCatalogBooks(entries: readonly GoogleDriveLibraryEntry[]): Promise<Book[]> {
+    const books = retitledCatalogBooks(await this.books.getAll(), entries);
+    for (const book of books) await this.books.save(book);
+    return books;
   }
 
   /** Moves a downloaded book to its Drive folder's shelf (see pendingDriveShelfMoves). */
@@ -85,20 +95,22 @@ export class PersonalDriveImporter {
     if (listing.nextPageToken) await this.walk(folderId, genre, signal, output, listing.nextPageToken);
   }
 
-  private async importFile(file: GoogleLibraryFile, genreName: string, signal: AbortSignal, progress: (done: number, total: number | null, name: string, percent?: number | null) => void, done: number, total: number | null, requestedContentType: BookContentType = "book", shelf?: DriveShelfTarget): Promise<Book> {
+  private async importFile(file: GoogleLibraryFile, genreName: string, signal: AbortSignal, progress: (done: number, total: number | null, name: string, percent?: number | null) => void, done: number, total: number | null, requestedContentType: BookContentType = "book", shelf?: DriveShelfTarget, displayTitle?: string): Promise<Book> {
     const sourceId = `drive:${file.id}`;
     const existing = (await this.books.getAll()).find(book => book.catalogBookId === sourceId);
     const sourceVersion = file.modifiedTime ?? `${file.name}:${file.size ?? ""}`;
     const expectedContentType = fileIsComicArchive(file) ? "comic" : requestedContentType;
     if (existing?.sourceVersion === sourceVersion) {
-      const result = existing.contentType === expectedContentType || existing.fileType !== "pdf" ? existing : copyWithContentType(existing, expectedContentType);
+      let result = existing.contentType === expectedContentType || existing.fileType !== "pdf" ? existing : copyWithContentType(existing, expectedContentType);
+      if (displayTitle && result.title !== displayTitle && titleIsStorageName(result.title, file.name)) result = copyBook(result, { title: displayTitle });
       if (result !== existing) await this.books.save(result);
       progress(done + 1, total, file.name, 100); return result;
     }
     const downloaded = await this.drive.download(file, signal, percent => progress(done, total, file.name, percent));
     const imported: ImportedFile = await new LocalFileImporter().import(downloaded, "google-drive");
     const genre = shelf ? await shelfForDriveFolder(this.genres, shelf, await this.books.getAll()) : await this.genre(genreName);
-    const title = imported.suggestedTitle || file.name;
+    // A Lumeo catalog's book is named by its catalog record, not by its stored file (bk_<hash>.epub).
+    const title = displayTitle || imported.suggestedTitle || file.name;
     const metadata: ImportMetadata = { title, author: "", genreId: existing?.genreId ?? genre.id,
       readingStatus: "unread", cover: await this.covers.fromBookFile(imported.file, imported.fileType, title), contentType: imported.fileType === "cbr" || imported.fileType === "cbz" ? "comic" : requestedContentType,
       ...(shelf ? { collectionPath: driveShelfPath(shelf) } : {}) };

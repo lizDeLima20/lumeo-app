@@ -1,0 +1,27 @@
+/* The gold PREMIUM mark (src/components/PremiumBadge.ts). In the page everywhere, shown only while
+   <html data-premium="active">: the Premium the server validated. Free, unknown or expired: hidden. */
+.premium-badge { display: none; align-items: center; flex: 0 0 auto; padding: .16rem .42rem .14rem; border: 1px solid rgba(201, 163, 79, .72); border-radius: .32rem;
+  color: #b8892c; background: linear-gradient(180deg, rgba(246, 222, 160, .22), rgba(201, 163, 79, .1)); font: 800 .56rem/1 system-ui, sans-serif; letter-spacing: .14em;
+  white-space: nowrap; pointer-events: none; user-select: none; }
+html[data-premium="active"] .premium-badge { display: inline-flex; }
+html[data-theme="dark"] .premium-badge, .reader[data-theme="dark"] .premium-badge { color: #e6c77a; border-color: rgba(230, 199, 122, .62); background: rgba(230, 199, 122, .1); }
+@media (prefers-color-scheme: dark) { html:not([data-theme="light"]) .premium-badge { color: #e6c77a; border-color: rgba(230, 199, 122, .62); background: rgba(230, 199, 122, .1); } }
+
+/* Header: on the line of "Lumeo", the tagline stays where it was. */
+.brand__line { display: inline-flex; align-items: center; gap: .38rem; min-width: 0; }
+
+/* Readers: beside the round Voltar button (2.35rem), centred on it, never under the other controls.
+   On a narrow screen the expanded Pomodoro chip reaches that corner: the mark steps aside meanwhile. */
+.premium-badge--reader, .premium-badge--comic { position: fixed; z-index: 71; }
+.premium-badge--reader { top: calc(max(.7rem, env(safe-area-inset-top), var(--reader-chrome-top, 0px)) + .62rem); left: calc(max(.7rem, env(safe-area-inset-left), var(--reader-chrome-left, 0px)) + 2.75rem); }
+.premium-badge--comic { top: calc(max(.7rem, env(safe-area-inset-top)) + .62rem); left: calc(max(.7rem, env(safe-area-inset-left)) + 2.75rem); }
+@media (max-width: 40rem) { body:has(.reader-pomodoro-chip--expanded) .premium-badge--reader { visibility: hidden; } }
+
+/* Audiobooks: beside Voltar on the page and beside Fechar in the full player. */
+.audiobooks-view__top, .audiobook-full-player__top { display: flex; align-items: center; gap: .5rem; min-width: 0; }
+.audiobook-full-player__top { justify-self: stretch; }
+
+/* In the book reader the mark follows the page's paper and ink (any paper theme), not the app's theme. */
+.premium-badge--reader, html[data-theme="dark"] .premium-badge--reader { color: color-mix(in srgb, #a8761a 62%, var(--reader-ink, #2b2118)); border-color: color-mix(in srgb, #c9a34f 70%, var(--reader-ink, #2b2118));
+  background: color-mix(in srgb, var(--reader-paper-lit, #f7f2e8) 88%, #c9a34f); }
+@media (prefers-color-scheme: dark) { html:not([data-theme="light"]) .premium-badge--reader { color: color-mix(in srgb, #a8761a 62%, var(--reader-ink, #2b2118)); border-color: color-mix(in srgb, #c9a34f 70%, var(--reader-ink, #2b2118)); background: color-mix(in srgb, var(--reader-paper-lit, #f7f2e8) 88%, #c9a34f); } }

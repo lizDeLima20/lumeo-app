@@ -150,14 +150,21 @@ export function catalogTitle(row: CatalogRow, fileName: string): string {
   const declared = text(row.title), sourceName = text(row.sourceName), original = sourceName ? stem(basename(sourceName)) : undefined;
   if (declared && !looksLikeCode(declared)) return declared;
   if (original && !looksLikeCode(original)) return original;
-  return declared ?? original ?? stem(fileName);
+  // No real title in the record: the book file's own name when it is readable, before any code.
+  return readableFileTitle(fileName) ?? declared ?? original ?? stem(fileName);
+}
+
+/** "Dom_Casmurro.epub" → "Dom Casmurro"; a storage name such as bk_<hash>.epub has no readable title. */
+export function readableFileTitle(fileName: string): string | undefined {
+  const spaced = fileName.replace(/\.(pdf|epub|cbr|cbz)$/i, "").replace(/_+/g, " ").replace(/\s+/g, " ").trim();
+  return spaced && !looksLikeCode(spaced) ? spaced : undefined;
 }
 
 /** An id or a slug rather than a title: long hex, "bk_<hash>", or one long token joined by
  *  hyphens, underscores, digits or camel case. */
-function looksLikeCode(value: string): boolean {
+export function looksLikeCode(value: string): boolean {
   const clean = value.trim();
-  if (/^(bk[_\s-]?)?[0-9a-f]{16,}$/i.test(clean)) return true;
+  if (/^(bk[_\s-]?)?[0-9a-f]{16,}$/i.test(clean) || /^bk[_\s-][0-9a-f]{6,}$/i.test(clean)) return true;
   if (/\s/.test(clean)) return false;
   return clean.length >= 16 && /[-_\d]|[a-z][A-Z]/.test(clean);
 }

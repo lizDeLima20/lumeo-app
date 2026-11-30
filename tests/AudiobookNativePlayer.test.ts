@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { it } from "node:test";
 import type { AudiobookChapter } from "../src/audiobooks/AudiobookLibrary";
 import type { NativeAudiobookItem, NativeAudiobookState } from "../src/audiobooks/NativeAudiobook";
@@ -144,4 +145,10 @@ it("a posição gravada pelo player nativo depois de fechada a tela vale mais qu
   await audio.restore([chapters]);
   assert.equal(state!.chapter?.id, chapters[1].id); assert.equal(state!.position, 412);
   assert.equal(progress.values.get(chapters[1].id)?.positionSeconds, 412);
+});
+
+it("o nativo lê posições e saltos como número, e não pelo getLong do Capacitor, que devolve 0 para valores Integer", () => {
+  const plugin = readFileSync("android/app/src/main/java/com/lumeo/reader/NativeAudiobookPlugin.java", "utf8");
+  assert.doesNotMatch(plugin, /getLong\("(positionMs|deltaMs)"/);
+  assert.match(plugin, /millis\(call, "deltaMs"\)/); assert.equal(plugin.match(/millis\(call, "positionMs"\)/g)?.length, 2);
 });

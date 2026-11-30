@@ -78,8 +78,8 @@ const AUDIT = locale => `(() => {
   return { problems: [...new Set(out)], low: [...new Set(low)], foreign, text: text.slice(0, 1500) };
 })()`;
 
-const screens = ["language", "premium", "noOffer", "active", "hotmart", "drawer", "settings", "privacy", "library", "libraryEmpty", "import", "readerError", "comicError", "readerToolbar", "readerSettings"];
-const fixture = [["explore", "explore.html?sources=2"], ["details", "details.html?case=normal"], ["audiobooks", "audiobooks.html?mode=playing"], ["audiobooksFull", "audiobooks.html?mode=playing&full=1"]];
+const screens = ["home", "studio", "studioBook", "studioComic", "studioAi", "language", "premium", "noOffer", "paused", "active", "hotmart", "drawer", "shareInvite", "shareManual", "shareSheet", "shareSheetDevice", "shareSheetError", "shareSheetFolder", "shareSheetHow", "settings", "privacy", "library", "libraryEmpty", "import", "readerError", "comicError", "readerToolbar", "readerSettings"];
+const fixture = [["explore", "explore.html?sources=2"], ["explorePending", "explore.html?sources=2&fail=G01"], ["details", "details.html?case=normal"], ["audiobooks", "audiobooks.html?mode=playing"], ["audiobooksFull", "audiobooks.html?mode=playing&full=1"]];
 const locales = ["pt-BR", "pt-PT", "en-US", "es"], themes = ["light", "dark"], devices = [["phone", 360, 760], ["small", 320, 640], ["tablet", 800, 1200]];
 if (shots) mkdirSync(shots, { recursive: true });
 const report = {}; let done = 0;

@@ -51,6 +51,10 @@ export class FlexiblePageCurl {
   /** Started at pointerdown, before horizontal intent is resolved. No page is hidden. */
   public prepare(page: HTMLElement, backSource: HTMLElement | null = null): void {
     if (!page.clientWidth || !page.clientHeight) return;
+    /* A sheet that is not laid out (the previous one rests display:none) has no size to photograph:
+       html2canvas returned a few dozen pixels of it, which the leaf then stretched into strips of text.
+       Never capture - and never cache - it; mount() asks again once the turn has shown it. */
+    if (backSource && (!backSource.clientWidth || !backSource.clientHeight)) return;
     const key = this.snapshotKey(backSource);
     const cache = this.snapshots.get(page) ?? new Map<string, Promise<Snapshot>>();
     if (cache.has(key)) return;
@@ -70,13 +74,17 @@ export class FlexiblePageCurl {
     this.page = page;
     this.width = page.clientWidth;
     this.height = page.clientHeight;
-    this.scale = Math.min(1.5, Math.max(1, window.devicePixelRatio || 1));
+    this.scale = FlexiblePageCurl.density();
     this.direction = direction;
     this.prepare(page, backSource);
     const canvas = document.createElement("canvas");
     canvas.className = "page-turn-flexible";
     canvas.setAttribute("aria-hidden", "true");
     canvas.style.width = `${this.width * 2}px`;
+    // Placed for its direction from the first frame (apply() keeps it there), and marked with it:
+    // the textures below are captured for this direction only.
+    canvas.style.left = direction === 1 ? `${-this.width}px` : "0px";
+    canvas.dataset.direction = String(direction);
     canvas.style.height = `${this.height}px`;
     canvas.width = Math.round(this.width * 2 * this.scale);
     canvas.height = Math.round(this.height * this.scale);
@@ -137,12 +145,19 @@ export class FlexiblePageCurl {
     this.backTexture = null;
   }
 
-  /** How sharp a face is photographed. A dense phone screen is already three times the
-   *  CSS grid: capturing at that density cost more than the turn could spend, and the
-   *  texture is only on screen while the leaf is moving. */
+  /** The leaf's pixel density: the screen's, up to 2. Faces are photographed and the leaf's canvas is
+   *  drawn at this same density, so one texture pixel is one canvas pixel. Photographed at 1 and drawn at
+   *  1.5 on the Phoenix (density 3), the text was enlarged three times: blurred, and its ink went from
+   *  58 to 113 (of 255) - the leaf looked whiter than the page. Capturing costs the cloning of the page
+   *  far more than its pixels: measured with the CPU at 4x, 2 adds ~10% to a capture, 3 adds ~30%. */
+  public static maxDensity = 2;
+  /** CSS px that html2canvas 1.4.1 draws text below its place (see captureFace). */
+  public static textBaselineLift = 1;
+  private static density(): number {
+    return Math.min(FlexiblePageCurl.maxDensity, Math.max(1, window.devicePixelRatio || 1));
+  }
   private static captureScale(): number {
-    const density = window.devicePixelRatio || 1;
-    return density >= 2 ? 1 : Math.min(1.5, Math.max(1, density));
+    return FlexiblePageCurl.density();
   }
 
   /** Hands the main thread back for one frame, so a finger on the page is answered. */
@@ -162,15 +177,32 @@ export class FlexiblePageCurl {
     // cannot be replaced by the back capture before html2canvas clones the front.
     if (this.desktopFaces) {
       const front = await this.captureFace(page, "front");
-      const back = await this.captureFace(backSource ?? page, backSource ? "source" : "verso");
-      return { front, back };
+      const back = await this.captureFace(FlexiblePageCurl.laidOut(backSource) ?? page, backSource ? "source" : "verso");
+      return FlexiblePageCurl.matched(front, back);
     }
     /* Phones capture one face at a time, with a frame in between. Measured on the device:
        both captures at once held the main thread through the start of the next swipe, so
        the leaf only began to move ~100ms after the finger. */
     const front = await this.captureFace(page, "front");
     await FlexiblePageCurl.breathe();
-    const back = await (backSource ? this.captureFace(backSource, "source") : this.captureFace(page, "verso"));
+    const back = await (backSource ? this.captureFace(FlexiblePageCurl.laidOut(backSource)!, "source") : this.captureFace(page, "verso"));
+    return FlexiblePageCurl.matched(front, back);
+  }
+
+  /* The previous sheet is laid out only while a turn back shows it. The capture is asynchronous: a
+     thumb that wavered and went the other way, or let go, hides it again between prepare() and the
+     moment html2canvas clones it - and that clone came out a few dozen pixels wide (56x73 instead of
+     360x820), which the leaf stretched into strips of text and the cache kept for every later turn
+     back from that page. A hidden sheet is not photographed, and a face that is not the size of the
+     leaf is refused: the capture fails, nothing is cached, and the next turn photographs it again. */
+  private static laidOut(source: HTMLElement | null): HTMLElement | null {
+    if (source && (!source.clientWidth || !source.clientHeight)) throw new Error("PAGE_CURL_SOURCE_HIDDEN");
+    return source;
+  }
+
+  private static matched(front: HTMLCanvasElement, back: HTMLCanvasElement): Snapshot {
+    const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(2, b * .02);
+    if (!near(back.width, front.width) || !near(back.height, front.height)) throw new Error("PAGE_CURL_FACE_SIZE");
     return { front, back };
   }
 
@@ -181,9 +213,22 @@ export class FlexiblePageCurl {
     const paper = this.rgb(style.backgroundColor !== "rgba(0, 0, 0, 0)" ? style.backgroundColor :
       getComputedStyle(page.closest<HTMLElement>(".reader") ?? page).getPropertyValue("--reader-paper-lit").trim() || "#f7f2e8");
     const ink = this.rgb(style.color);
+    /* html2canvas 1.4.1 measures a font's baseline as img.offsetTop - span.offsetTop + 2 with a 1px
+       image, one pixel more than the baseline itself: every line came out 1 CSS px below the page at
+       rest (measured: fonts 14-32px, all families, EPUB and PDF; boxes and rules stayed exact). It
+       draws on this canvas instead, whose text calls are raised by that pixel - only this canvas, the
+       context is already scaled to CSS px. It is sized in onclone exactly as html2canvas sizes its own. */
+    const scale = FlexiblePageCurl.captureScale(), target = document.createElement("canvas"), pen = target.getContext("2d");
+    let sized = false;
+    if (pen) {
+      const fill = pen.fillText.bind(pen), stroke = pen.strokeText.bind(pen), lift = FlexiblePageCurl.textBaselineLift;
+      pen.fillText = (text: string, x: number, y: number, maxWidth?: number) => maxWidth === undefined ? fill(text, x, y - lift) : fill(text, x, y - lift, maxWidth);
+      pen.strokeText = (text: string, x: number, y: number, maxWidth?: number) => maxWidth === undefined ? stroke(text, x, y - lift) : stroke(text, x, y - lift, maxWidth);
+    }
     const snapshot = html2canvas(page, {
+      canvas: target,
       backgroundColor: paper,
-      scale: FlexiblePageCurl.captureScale(),
+      scale,
       /* Only the page being photographed is worth copying. Without this, every capture
          cloned and parsed the whole reader - the other sheets, the controls, the panels -
          which is what made a turn stutter on the phone. */
@@ -275,10 +320,17 @@ export class FlexiblePageCurl {
           [...clone.children].forEach(child => { if (child !== verso) child.remove(); });
           if (verso) verso.style.cssText += `;display:block!important;opacity:1!important;transform:none!important;visibility:visible!important;background-color:${paper}!important;background-image:none!important;`;
         }
+        // The size html2canvas gives its own canvas: the copy's box, rounded up, times the scale.
+        const box = clone.getBoundingClientRect();
+        target.width = Math.floor(Math.ceil(box.width) * scale);
+        target.height = Math.floor(Math.ceil(box.height) * scale);
+        sized = target.width > 0 && target.height > 0;
       },
     });
     try {
-      return this.opaque(await snapshot, paper);
+      const drawn = await snapshot;
+      if (!sized) throw new Error("PAGE_CURL_UNSIZED");
+      return this.opaque(drawn, paper);
     } finally {
       if (page.dataset.curlCapture === marker) delete page.dataset.curlCapture;
     }

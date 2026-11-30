@@ -10,12 +10,14 @@ android {
         sourceCompatibility JavaVersion.VERSION_21
         targetCompatibility JavaVersion.VERSION_21
     }
+    // Unit tests of plain logic may touch Android classes in passing (Uri, Log): they answer with defaults.
+    testOptions { unitTests.returnDefaultValues = true }
     defaultConfig {
         applicationId "com.lumeo.reader"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 5
-        versionName "1.2"
+        versionCode 14
+        versionName "1.6"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -31,15 +33,79 @@ android {
     def releaseSigning = new Properties()
     if (releaseSigningFile.isFile()) releaseSigningFile.withInputStream { releaseSigning.load(it) }
     // AdMob. Debug builds always use Google's official test ids. Release builds read the real ids
-    // from ~/.lumeo/admob.properties (appId, bannerId, enabled) - or LUMEO_ADMOB_PROPERTIES - and
-    // show ads only with enabled=true there; without it a release build has ads off.
+    // from ~/.lumeo/admob.properties (appId, bannerId, rewardedId, enabled, rewards) - or
+    // LUMEO_ADMOB_PROPERTIES. Two separate switches:
+    // - enabled=true: the ads SDK and the free plan's banners. Downloads, imports and Drive links stay free.
+    // - rewards=true (only with enabled=true): rewarded videos too, and the free plan's video rules for
+    //   downloads, Drive links, audiobooks and device imports. They need the reward server deployed
+    //   (Supabase Edge Function "rewards", docs/REWARDS_BACKEND.md) and server-side verification (SSV) on
+    //   the rewarded unit in AdMob; without them no video would ever be credited.
+    // Without enabled=true a release build has no ads at all. debugRewards=true applies the video rules
+    // to debug builds, which needs the backend deployed.
     def admobFile = file(System.getenv('LUMEO_ADMOB_PROPERTIES') ?: "${System.getProperty('user.home')}/.lumeo/admob.properties")
     def admob = new Properties()
     if (admobFile.isFile()) admobFile.withInputStream { admob.load(it) }
     def admobTestAppId = 'ca-app-pub-3940256099942544~3347511713'
     def admobTestBannerId = 'ca-app-pub-3940256099942544/9214589741'
-    def admobRealReady = admob.getProperty('appId') && admob.getProperty('bannerId') && admob.getProperty('enabled') == 'true'
+    def admobTestRewardedId = 'ca-app-pub-3940256099942544/5224354917'
+    def admobAppId = admob.getProperty('appId')?.trim() ?: '', admobBannerId = admob.getProperty('bannerId')?.trim() ?: '', admobRewardedId = admob.getProperty('rewardedId')?.trim() ?: ''
+    // Banners: the ads SDK is in the release.
+    def admobRealReady = admobAppId && admobBannerId && admob.getProperty('enabled')?.trim() == 'true'
+    // Rewarded videos, and with them the video rules for downloads and links.
+    def admobRewardsReady = admobRealReady && admobRewardedId && admob.getProperty('rewards')?.trim() == 'true'
+    if (admobRealReady && admob.getProperty('rewards')?.trim() == 'true' && !admobRewardsReady) throw new GradleException('admob.properties: rewards=true needs rewardedId')
+    // Production ids only: one AdMob account for the app and its units, never Google's test ids.
+    if (admobRealReady) {
+        def publisher = { String id -> (id =~ /^ca-app-pub-(\d{16})[~\/]\d{10}$/).with { it.matches() ? it.group(1) : null } }
+        if (!(admobAppId ==~ /ca-app-pub-\d{16}~\d{10}/)) throw new GradleException('admob.properties: appId must look like ca-app-pub-<16 digits>~<10 digits>')
+        def units = [admobBannerId] + (admobRewardsReady ? [admobRewardedId] : [])
+        if (units.any { !(it ==~ /ca-app-pub-\d{16}\/\d{10}/) }) throw new GradleException('admob.properties: ad unit ids must look like ca-app-pub-<16 digits>/<10 digits>')
+        if (([admobAppId] + units).any { publisher(it) != publisher(admobAppId) }) throw new GradleException('admob.properties: the app and its ad units must belong to the same AdMob account')
+        if (publisher(admobAppId) == '3940256099942544') throw new GradleException("admob.properties: Google's test ids never go into a release")
+    }
+    // Optional testDeviceIds=<hashed id>[,<hashed id>]: the AdMob test devices (the hash the SDK logs as
+    // "setTestDeviceIds"). Those phones get test ads even with the real ids; for test builds only.
+    def admobTestDevices = (admob.getProperty('testDeviceIds') ?: '').split(',').collect { it.trim() }.findAll { it }
+    if (admobTestDevices.any { !(it ==~ /[0-9A-Fa-f]{32}/) }) throw new GradleException('admob.properties: testDeviceIds must be 32-hex hashed device ids, comma separated')
+    defaultConfig.resValue 'string', 'lumeo_admob_test_devices', admobTestDevices.join(',')
     defaultConfig.manifestPlaceholders = [admobAppId: admobTestAppId]
+    // Lumeo's server for Premium and account deletion: the Supabase Edge Functions of the existing
+    // project (supabase/functions, docs/PREMIUM_BACKEND.md). A public address, not a secret: the
+    // functions check the Firebase sign-in themselves. LUMEO_PREMIUM_API_URL overrides it; an empty
+    // value builds an app that sells nothing and reports deletion as unavailable.
+    def premiumApiOverride = System.getenv('LUMEO_PREMIUM_API_URL')
+    def premiumApi = (premiumApiOverride != null ? premiumApiOverride : 'https://rasonfawfsvyfhjkinbp.supabase.co/functions/v1').trim()
+    if (premiumApi && !(premiumApi ==~ /https:\/\/[a-z0-9.-]+(:\d+)?(\/[A-Za-z0-9._-]+)*/)) throw new GradleException('LUMEO_PREMIUM_API_URL must be an https address without a trailing slash')
+    defaultConfig.resValue 'string', 'lumeo_premium_api', premiumApi
+    // Ads off in a release: nothing of the ads SDK may start, and the advertising ID isn't declared.
+    if (!admobRealReady) sourceSets.release.manifest.srcFile 'src/releaseNoAds/AndroidManifest.xml'
+    // A test APK may carry the isolated rewarded-video diagnostic (Google's test unit; no server, no
+    // reward, outside the app's flow): only when asked for, and never in a bundle for Google Play.
+    // A test APK with the diagnostic also previews the video rules on the device (Google's test
+    // rewarded unit, rules kept on the phone, no server): never in a bundle, never with real videos.
+    def rewardPreview = project.findProperty('lumeoRewardDiagnostic') == 'true'
+    // A bundle (AAB) is what goes to Google Play: production only. It never carries AdMob test devices,
+    // Google's test ad ids, the on-device preview of the video rules or the diagnostic screen, and it is
+    // always the release build. Checked before anything is built; the test APK keeps all of them.
+    def bundling = gradle.startParameter.taskNames.any { it.toLowerCase().contains('bundle') }
+    if (bundling) {
+        def refused = []
+        if (gradle.startParameter.taskNames.any { it.toLowerCase().contains('bundledebug') }) refused << 'a debug bundle (debug builds use test ad units)'
+        if (admobTestDevices) refused << 'testDeviceIds (AdMob test devices)'
+        if (rewardPreview) refused << 'lumeoRewardDiagnostic (rewarded preview and diagnostic screen)'
+        if ([admobAppId, admobBannerId, admobRewardedId].any { it.contains('3940256099942544') }) refused << "Google's test ad ids"
+        if (admob.getProperty('debugRewards')?.trim() == 'true') refused << 'debugRewards'
+        if (refused) throw new GradleException("A bundle for Google Play cannot carry: ${refused.join('; ')}. Build it with the production ~/.lumeo/admob.properties and without -PlumeoRewardDiagnostic.")
+    }
+    if (rewardPreview) {
+        if (bundling) throw new GradleException('lumeoRewardDiagnostic is for test APKs only, never a bundle')
+        sourceSets.debug.java.srcDirs += 'src/rewardDiagnostic/java'
+        sourceSets.debug.manifest.srcFile 'src/rewardDiagnostic/AndroidManifest.xml'
+        if (admobRealReady) {
+            sourceSets.release.java.srcDirs += 'src/rewardDiagnostic/java'
+            sourceSets.release.manifest.srcFile 'src/rewardDiagnostic/AndroidManifest.xml'
+        }
+    }
     signingConfigs {
         if (releaseSigning.getProperty('storeFile')) {
             release {
@@ -70,13 +136,20 @@ android {
             }
             resValue 'string', 'lumeo_test_web_client_id', testWebClient
             resValue 'string', 'lumeo_admob_banner_id', admobTestBannerId
+            resValue 'string', 'lumeo_admob_rewarded_id', admobTestRewardedId
             resValue 'bool', 'lumeo_ads_enabled', 'true'
+            resValue 'bool', 'lumeo_rewards_required', admob.getProperty('debugRewards') == 'true' || rewardPreview ? 'true' : 'false'
+            resValue 'bool', 'lumeo_rewards_preview', admob.getProperty('debugRewards') != 'true' && rewardPreview ? 'true' : 'false'
         }
         release {
             if (signingConfigs.findByName('release')) signingConfig signingConfigs.release
-            manifestPlaceholders = [admobAppId: admobRealReady ? admob.getProperty('appId') : admobTestAppId]
-            resValue 'string', 'lumeo_admob_banner_id', admobRealReady ? admob.getProperty('bannerId') : ''
+            manifestPlaceholders = [admobAppId: admobRealReady ? admobAppId : admobTestAppId]
+            resValue 'string', 'lumeo_admob_banner_id', admobRealReady ? admobBannerId : ''
+            // Without rewards=true no rewarded video is ever requested, so nothing can be asked of a download.
+            resValue 'string', 'lumeo_admob_rewarded_id', admobRewardsReady ? admobRewardedId : (rewardPreview && admobRealReady ? admobTestRewardedId : '')
             resValue 'bool', 'lumeo_ads_enabled', admobRealReady ? 'true' : 'false'
+            resValue 'bool', 'lumeo_rewards_required', admobRewardsReady || (rewardPreview && admobRealReady) ? 'true' : 'false'
+            resValue 'bool', 'lumeo_rewards_preview', !admobRewardsReady && rewardPreview && admobRealReady ? 'true' : 'false'
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
@@ -109,8 +182,10 @@ dependencies {
     implementation "com.google.android.libraries.identity.googleid:googleid:1.1.1"
     // MobileSAM executes entirely inside the app process. No model input, page,
     // embedding or mask leaves the device.
-    // 1.20 keeps Android API 23 support. Newer 1.31 raises its manifest to API 24;
-    // do not silently drop devices or override a runtime's declared minimum.
+    // ONNX Runtime (onnxruntime-android, below): 1.22.0 is the first whose 64-bit libraries are
+    // 16 KB aligned, as Google Play requires (1.20/1.21 shipped a 4 KB libonnxruntime4j_jni.so).
+    // It declares API 24: the manifest overrides that and ComicSegmentationPlugin never loads it
+    // on Android 6, so no device is dropped.
     // Audiobooks: ExoPlayer in a MediaSessionService, so a chapter goes on with the app in the
     // background and is controlled from the notification, the lock screen and headsets.
     // 1.4.1 keeps Android API 21+ support.
@@ -119,15 +194,19 @@ dependencies {
     implementation "androidx.media3:media3-datasource:1.4.1"
     implementation "androidx.media3:media3-database:1.4.1"
     // Monetization: ads for the free plan (with Google's consent form, UMP) and Play Billing for
-    // Premium. Purchases are verified by Cloud Functions (functions/) before Premium is granted.
+    // Premium. Purchases and rewarded videos are verified by Lumeo's server (Supabase Edge Functions
+    // "premium" and "rewards", called by LumeoServer with the Firebase sign-in); no Firebase Cloud
+    // Functions are used (firebase-functions was removed on 2026-11-23: nothing in the app imported it).
     // 24.9.x is the newest line that still supports minSdk 23 (25.x needs Android 7).
     implementation "com.google.android.gms:play-services-ads:24.9.0"
     implementation "com.google.android.ump:user-messaging-platform:4.0.0"
     implementation "com.android.billingclient:billing:9.1.0"
-    implementation "com.google.firebase:firebase-functions"
-    implementation "com.microsoft.onnxruntime:onnxruntime-android:1.20.0"
+    implementation "com.microsoft.onnxruntime:onnxruntime-android:1.22.0"
+    // Google Play In-App Review: the official review sheet after a finished read (LumeoInAppReviewPlugin).
+    implementation "com.google.android.play:review:2.0.2"
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
+    testImplementation "org.json:json:20240303"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')

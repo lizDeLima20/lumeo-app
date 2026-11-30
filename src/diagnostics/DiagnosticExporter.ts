@@ -1,6 +1,8 @@
 import type { ConnectivityState } from "../pwa/ConnectivityManager";
 import type { AppVersionInfo } from "../pwa/AppVersionManager";
 import type { LocalStorageReport } from "../storage/LocalStorageManager";
+import type { NetworkSnapshot } from "../services/NativeNetworkDiagnostics";
+import type { DriveNetworkReport } from "./DriveNetworkLog";
 
 export interface DiagnosticInput {
   versions: AppVersionInfo;
@@ -10,6 +12,10 @@ export interface DiagnosticInput {
   lastMigration?: number;
   lastRecovery?: string;
   errors?: readonly { code: string; message: string }[];
+  /** The kind of network the device is on (Wi-Fi or mobile data, validated, IPv6, Private DNS). */
+  network?: NetworkSnapshot | null;
+  /** How the last Google Drive requests ended; no ids, names, links or keys. */
+  drive?: DriveNetworkReport;
 }
 
 export class DiagnosticExporter {

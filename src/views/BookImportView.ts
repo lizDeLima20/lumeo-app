@@ -1,3 +1,4 @@
+import { LocalAudio, importSummary, type LocalAudioPlugin } from "../audiobooks/LocalAudioLibrary";
 import type { ImportedFile } from "../importers/BookImporter";
 import type { Book, ReadingStatus } from "../models/Book";
 import { Genre } from "../models/Genre";
@@ -5,6 +6,7 @@ import { GenreRepository } from "../repositories/GenreRepository";
 import { CollectionRepository } from "../repositories/CollectionRepository";
 import { Collection } from "../models/Collection";
 import { BookMetadataExtractor } from "../metadata/BookMetadataExtractor";
+import { looksLikeIdentifier } from "../metadata/TitleDetector";
 import type { Confidence } from "../metadata/MetadataTypes";
 import { GenreSuggestionResolver } from "../metadata/GenreSuggestionResolver";
 import { ApiError } from "../services/ApiClient";
@@ -17,6 +19,7 @@ import { ExternalLibrariesPanel } from "./ExternalLibrariesPanel";
 import type { OneDriveConnections } from "../external/OneDriveConnections";
 import type { OneDriveImportCoordinator } from "../external/OneDriveImportCoordinator";
 import { OneDriveError } from "../external/OneDriveError";
+import { RewardGate } from "../monetization/RewardGate";
 
 const tr = (key: TranslationKey, parameters?: Readonly<Record<string, string | number>>): string => I18nManager.shared.t(key, parameters);
 
@@ -37,7 +40,8 @@ export class BookImportView extends BaseView {
     private readonly genres: GenreRepository, private readonly collections: CollectionRepository, private readonly covers: CoverService,
     private readonly metadataExtractor: BookMetadataExtractor,
     private readonly onSaved: (book: Book) => void, private readonly onCancel: () => void, private readonly onReplaceExisting?: (bookId: string) => Promise<void>,
-    private readonly oneDrive?: { connections: OneDriveConnections; coordinator: OneDriveImportCoordinator; initialSourceId?: string; openExisting(id: string): void }) { super(); }
+    private readonly oneDrive?: { connections: OneDriveConnections; coordinator: OneDriveImportCoordinator; initialSourceId?: string; openExisting(id: string): void },
+    private readonly audio?: { onAdded: () => void; plugin?: Pick<LocalAudioPlugin, "pick" | "addListener"> }) { super(); }
 
   public override unmount(): void {
     this.generation++; this.oneDrive?.coordinator.cancel();
@@ -76,6 +80,28 @@ export class BookImportView extends BaseView {
     const coverPreview = this.createElement("div", "cover-preview is-hidden"); const coverImage = this.createElement("img", "") as HTMLImageElement; coverImage.alt = tr("import.coverAlt");
     const coverNote = this.createElement("span", "", tr("import.coverNote")); coverPreview.append(coverImage, coverNote);
     const error = this.createElement("p", "form-error"); error.setAttribute("role", "alert");
+    // MP3 files from the phone go to Audiolivros: no form to fill, no video, no limit.
+    const localAudio = this.audio?.plugin ?? (LocalAudio.available ? LocalAudio.plugin : null);
+    if (localAudio) {
+      const audio = this.sourceButton("♫", tr("audio.local.sourceTitle"), tr("audio.local.sourceHelp"));
+      audio.addEventListener("click", () => void (async () => {
+        audio.disabled = true; error.textContent = "";
+        const watching = await localAudio.addListener("progress", value => { download.textContent = tr("audio.local.importing", { current: value.current, total: value.total }); }).catch(() => null);
+        // Free plan: a device import's turn (every other one needs a video), asked before the picker opens.
+        const turn = await RewardGate.current.hold("local");
+        if (!turn) { audio.disabled = false; void watching?.remove(); return; }
+        try {
+          const result = await localAudio.pick();
+          // Counted only when something came in; a cancelled or failed pick keeps the video's release.
+          if (result.imported.length) await turn.commit(); else await turn.release();
+          download.textContent = result.cancelled ? "" : importSummary(result, (key, parameters) => tr(key, parameters));
+          // Everything came in: straight to where it is. Otherwise the reasons stay on screen.
+          if (result.imported.length && !result.rejected.length) this.audio?.onAdded();
+        } catch { await turn.release(); download.textContent = tr("audio.local.pickFailed"); }
+        finally { audio.disabled = false; void watching?.remove(); }
+      })());
+      sourceChoices.append(audio);
+    }
     const actions = this.createElement("div", "form-actions");
     const save = this.createElement("button", "button button--primary", tr("import.addToLibrary")); save.type = "submit";
     const cancel = this.createElement("button", "button button--secondary", tr("ui.common.cancel")); cancel.type = "button";
@@ -142,8 +168,11 @@ export class BookImportView extends BaseView {
   }
   private async applyImported(imported: ImportedFile, title: HTMLInputElement, status: HTMLElement, preview: HTMLElement, image: HTMLImageElement): Promise<void> {
     this.remotePreview = false; await this.oneDrive?.coordinator.discard(); if (this.fileSummary) this.fileSummary.textContent = "";
-    this.imported = imported; if (!title.value) title.value = imported.suggestedTitle; status.textContent = tr("import.preparingCover");
-    this.automaticCover = await this.covers.fromBookFile(imported.file, imported.fileType, imported.suggestedTitle);
+    // A file named by a hash or an id (some apps save books that way) gives no title: the field stays
+    // empty for the book's own metadata or for the person, never the identifier.
+    const suggested = looksLikeIdentifier(imported.originalName) || looksLikeIdentifier(imported.suggestedTitle) ? "" : imported.suggestedTitle;
+    this.imported = imported; if (!title.value) title.value = suggested; status.textContent = tr("import.preparingCover");
+    this.automaticCover = await this.covers.fromBookFile(imported.file, imported.fileType, suggested);
     image.src = this.automaticCover; preview.classList.remove("is-hidden");
     status.textContent = tr("import.identifying"); if (imported.fileType === "pdf" || imported.fileType === "epub") await this.analyzeMetadata(imported, title);
   }
@@ -173,8 +202,14 @@ export class BookImportView extends BaseView {
         if (options.replaceBookId) await this.onReplaceExisting?.(options.replaceBookId);
         this.onSaved(book); return;
       }
-      if(options.replaceBookId) await this.onReplaceExisting?.(options.replaceBookId);
-      fields.progress.textContent=tr("import.preparing", { stage: tr("import.stageReading") });this.onSaved(await this.manager.save(this.imported, metadata,step=>{const labels={reading:tr("import.stageReading"),organizing:tr("import.stageOrganizing"),chapters:tr("import.stageChapters"),finalizing:tr("import.stageFinalizing")};fields.progress.textContent=tr("import.preparingPercent", { stage: labels[step.stage], percent: step.percent });},options));
+      // Free plan: a file from the device takes its turn (1st with a video, 2nd free...); counted only once saved.
+      const turn = await RewardGate.current.hold("local"); if (!turn) { fields.progress.textContent = ""; return; }
+      let saved: Book;
+      try {
+        if(options.replaceBookId) await this.onReplaceExisting?.(options.replaceBookId);
+        fields.progress.textContent=tr("import.preparing", { stage: tr("import.stageReading") });saved = await this.manager.save(this.imported, metadata,step=>{const labels={reading:tr("import.stageReading"),organizing:tr("import.stageOrganizing"),chapters:tr("import.stageChapters"),finalizing:tr("import.stageFinalizing")};fields.progress.textContent=tr("import.preparingPercent", { stage: labels[step.stage], percent: step.percent });},options);
+      } catch (failed) { await turn.release(); throw failed; }
+      await turn.commit(); this.onSaved(saved);
     } catch (caught) { fields.error.textContent = caught instanceof ApiError || caught instanceof Error ? caught.message : tr("import.saveFailed"); }
     finally { this.remoteBusy = false; this.remoteCancel?.classList.add("is-hidden"); fields.save.disabled = false; }
   }
@@ -202,7 +237,8 @@ export class BookImportView extends BaseView {
   private async analyzeMetadata(imported: ImportedFile, title: HTMLInputElement): Promise<void> {
     try { const detected = await this.metadataExtractor.extract(imported.file, imported.fileType); title.value = detected.title.value;
       if (detected.author && this.authorInput) this.authorInput.value = detected.author.value;
-      const notes = [tr("import.noteTitle", { confidence: this.confidence(detected.title.confidence) })]; if (detected.author) notes.push(tr("import.noteAuthor", { confidence: this.confidence(detected.author.confidence) }));
+      // Only identifiers found (a hash or id as the file's name and metadata): the person types the title.
+      const notes = [detected.title.value ? tr("import.noteTitle", { confidence: this.confidence(detected.title.confidence) }) : tr("import.titleReview")]; if (detected.author) notes.push(tr("import.noteAuthor", { confidence: this.confidence(detected.author.confidence) }));
       if (detected.genre) { notes.push(tr("import.noteGenre", { confidence: this.confidence(detected.genre.confidence) })); await this.suggestGenre(detected.genre.value); }
       if (detected.collection) await this.suggestCollection(detected.collection.value);
       if (this.metadataNote) this.metadataNote.textContent = tr("import.autoFilled", { notes: notes.join(" · ") });

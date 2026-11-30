@@ -28,3 +28,12 @@ google-services.json
 .codex/
 .vercel
 .env*
+
+# Generated or machine-local output (never versioned): build artifacts and APK backups,
+# Capacitor's copied web assets, browser profiles, Supabase CLI state, scratch scripts.
+/artifacts/
+android/app/src/main/assets/
+pagina-de-vendas/.chrome-profile-livros-cdp/
+pagina-de-vendas/artifacts/
+supabase/.temp/
+.pg-bench.tmp.mjs

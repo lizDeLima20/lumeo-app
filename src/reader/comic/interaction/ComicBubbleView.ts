@@ -100,6 +100,8 @@ export class ComicBubbleView {
     /** The usual lettering size on the region's page (share of the page height). */
     typicalCapShare?: (region: ComicTextRegion) => number | undefined;
     onClose?: () => void;
+    /** Px at the bottom of the screen taken by something drawn above the page (a banner). */
+    reservedBottom?: () => number;
   }) {}
   public get activeRegion(): ComicTextRegion | null { return this.shown?.region ?? null; }
   /** When the balloon on screen finished opening, so a late click from the same tap is
@@ -112,8 +114,11 @@ export class ComicBubbleView {
     let art: ComicOriginalArt | null;
     try { art = await this.options.art?.(region) ?? null; } catch { return; }
     if (!art || request !== this.request) return;
-    const viewport = { width: this.layer.clientWidth || window.innerWidth, height: this.layer.clientHeight || window.innerHeight };
-    const layerTop = this.layer.getBoundingClientRect().top;
+    const layerBox = this.layer.getBoundingClientRect(), layerTop = layerBox.top;
+    const layerHeight = this.layer.clientHeight || window.innerHeight;
+    // What the banner covers of this layer: the enlarged balloon is laid out above it.
+    const reserved = Math.max(0, (this.options.reservedBottom?.() ?? 0) - Math.max(0, window.innerHeight - (layerBox.bottom || layerHeight)));
+    const viewport = { width: this.layer.clientWidth || window.innerWidth, height: Math.max(1, layerHeight - reserved) };
     const safeTop = Math.max(0, ...Array.from(this.layer.closest(".comic-reader")?.querySelectorAll<HTMLElement>(".comic-fab") ?? [])
       .filter(control => control.getBoundingClientRect().height > 0)
       .map(control => control.getBoundingClientRect().bottom - layerTop + 6));

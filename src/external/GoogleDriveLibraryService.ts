@@ -3,7 +3,10 @@ import { BookDownloadError, StartTelemetry } from "../diagnostics/StartTelemetry
 import { GoogleDriveAuthorizationError, GoogleDriveAuthorizationProvider } from "../services/GoogleDriveAuthorizationProvider";
 import { GoogleIdentityServices } from "../services/GoogleIdentityServices";
 import { NativeGoogleDriveAuthorization } from "../services/NativeGoogleDriveAuthorization";
-import { PublicGoogleDriveTransport, type PublicDriveRequestFailure } from "./PublicGoogleDriveTransport";
+import { DriveNetworkLog, driveRequestKind } from "../diagnostics/DriveNetworkLog";
+import { PublicGoogleDriveTransport, TIMED_OUT_SIGNALS, requestFailure, type PublicDriveRequestFailure } from "./PublicGoogleDriveTransport";
+import { checkBookSignature, looksLikeErrorResponse, waitForNetwork } from "./DriveFileSignature";
+import { NativeNetworkDiagnostics } from "../services/NativeNetworkDiagnostics";
 export interface GoogleLibraryFile { id: string; name: string; mimeType: string; size?: string; modifiedTime?: string; resourceKey?: string;
   /** Only on a Drive shortcut, before it is resolved to the file it points to. */
   shortcutDetails?: { targetId?: string; targetMimeType?: string; targetResourceKey?: string };
@@ -71,11 +74,20 @@ export class GoogleDriveLibraryService {
     if (!this.authorizedPrivate()) throw this.error();
     const headers: Record<string, string> = { ...extra, Authorization: `Bearer ${this.token}` };
     if (resource?.key) headers["X-Goog-Drive-Resource-Keys"] = `${resource.id}/${resource.key}`;
-    const response = await this.fetcher(`https://www.googleapis.com/drive/v3/${path}`, {
-      headers, signal, credentials: "omit", referrerPolicy: "no-referrer",
-    });
+    const started = Date.now(), request = driveRequestKind(path);
+    let response: Response;
+    try {
+      response = await this.fetcher(`https://www.googleapis.com/drive/v3/${path}`, {
+        headers, signal, credentials: "omit", referrerPolicy: "no-referrer",
+      });
+    } catch (error) { DriveNetworkLog.record({ request, transport: "private", outcome: requestFailure(error, signal), ms: Date.now() - started }); throw error; }
     if (response.status === 401) this.dispose();
-    if (!response.ok) throw new GoogleDriveRequestError(response.status, (await PublicGoogleDriveTransport.failure(response)).reason); return response;
+    if (!response.ok) {
+      const failure = await PublicGoogleDriveTransport.failure(response);
+      DriveNetworkLog.record({ request, transport: "private", outcome: "http", status: failure.status, reason: failure.reason, ms: Date.now() - started });
+      throw new GoogleDriveRequestError(response.status, failure.reason);
+    }
+    DriveNetworkLog.record({ request, transport: "private", outcome: "ok", status: response.status, ms: Date.now() - started }); return response;
   }
   /**
    * How a native player reads files' media straight from Drive: the request headers common to
@@ -120,10 +132,8 @@ export class GoogleDriveLibraryService {
       if (pageToken) query.set("pageToken", pageToken);
       const result = await (await this.request(`files?${query}`, timed.signal, { id, key })).json() as { files: GoogleLibraryFile[]; nextPageToken?: string };
       return { ...result, files: Array.isArray(result.files) ? result.files.flatMap(resolveShortcut) : [] };
-    } catch (error) {
-      if (error instanceof GoogleDriveRequestError) throw this.accessError(error.status, error.reason);
-      throw error;
-    } finally { timed.dispose(); }
+    } catch (error) { throw this.readFailure(error, timed.timedOut, signal); }
+    finally { timed.dispose(); }
   }
   /** A byte range of a file (inclusive end), for reading only what a cover needs - for
    *  instance a CBZ's central directory and first image - never the whole file. */
@@ -159,7 +169,7 @@ export class GoogleDriveLibraryService {
         fields: "files(id,name,mimeType,size,modifiedTime,resourceKey)", supportsAllDrives: "true", includeItemsFromAllDrives: "true" });
       const result = await (await this.request(`files?${query}`, timed.signal, { id: folderId, key })).json() as { files?: GoogleLibraryFile[] };
       return result.files?.[0] ?? null;
-    } catch (error) { if (error instanceof GoogleDriveRequestError) throw this.accessError(error.status, error.reason); throw error; }
+    } catch (error) { throw this.readFailure(error, timed.timedOut, signal); }
     finally { timed.dispose(); }
   }
   /** Reads a small Drive metadata document locally. Catalogs never pass through a server. */
@@ -174,10 +184,8 @@ export class GoogleDriveLibraryService {
       if (body.length > GoogleDriveLibraryService.MAX_CATALOG_CHARS) throw new Error("DRIVE_CATALOG_TOO_LARGE");
       if (/^\s*(?:<!doctype|<html|<head)/i.test(body)) throw new Error("DRIVE_CATALOG_INVALID");
       try { return JSON.parse(body) as unknown; } catch { throw new Error("DRIVE_CATALOG_INVALID"); }
-    } catch (error) {
-      if (error instanceof GoogleDriveRequestError) throw this.accessError(error.status, error.reason);
-      throw error;
-    } finally { timed.dispose(); }
+    } catch (error) { throw this.readFailure(error, timed.timedOut, signal); }
+    finally { timed.dispose(); }
   }
   /** Read the canonical name and type before importing a shared file URL. */
   public async metadata(id: string, key: string | undefined, signal: AbortSignal): Promise<GoogleLibraryFile> {
@@ -187,10 +195,8 @@ export class GoogleDriveLibraryService {
       const file = await (await this.request(`files/${encodeURIComponent(id)}?fields=id,name,mimeType,size,modifiedTime,resourceKey&supportsAllDrives=true`, timed.signal, { id, key }, {}, true)).json() as GoogleLibraryFile;
       if (!file.id || !file.name || (file.mimeType !== GoogleDriveLibraryService.FOLDER && !/\.(pdf|epub|cbr|cbz)$/i.test(file.name))) throw this.error();
       return file;
-    } catch (error) {
-      if (error instanceof GoogleDriveRequestError) throw this.accessError(error.status, error.reason);
-      throw error;
-    } finally { timed.dispose(); }
+    } catch (error) { throw this.readFailure(error, timed.timedOut, signal); }
+    finally { timed.dispose(); }
   }
   public async download(file: GoogleLibraryFile, signal: AbortSignal, progress: (percent: number | null) => void): Promise<File> {
     if (this.downloads.has(file.id)) throw new BookDownloadError("DOWNLOAD_ALREADY_RUNNING", "PREPARING", file.id);
@@ -231,19 +237,39 @@ export class GoogleDriveLibraryService {
     } catch (error) { const typed = this.classifyDownloadError(error, file.id, timed.timedOut); StartTelemetry.failed(file.id, endpoint, typed.stage, error, typed.status); throw typed; }
     finally { timed.dispose(); }
   }
+  /** Waits between tries (more each time); offline, a try also waits for the network to come back. */
+  public static RETRY_DELAYS_MS: readonly number[] = [1_000, 3_000, 6_000, 10_000];
+  /**
+   * A try that got no answer at all - the connection dropped or was refused before Drive replied
+   * (DOWNLOAD_CORS_FAILED, DOWNLOAD_NETWORK_FAILED, DOWNLOAD_TIMEOUT) - is usually a moment of the network:
+   * after the tries above it gets these few more. Anything Drive did answer (an HTTP error, its "Sorry…"
+   * page, a short file) keeps the tries above only. The download credit was reserved once, before the
+   * first try, by whoever asked for the download: a try here never asks for another, and never a video.
+   */
+  public static NO_ANSWER_EXTRA_DELAYS_MS: readonly number[] = [20_000, 30_000];
+  private static noAnswer(error: unknown): boolean {
+    return error instanceof BookDownloadError && ["DOWNLOAD_CORS_FAILED", "DOWNLOAD_NETWORK_FAILED", "DOWNLOAD_TIMEOUT"].includes(error.code);
+  }
   private async downloadWithRetry(file: GoogleLibraryFile, signal: AbortSignal, progress: (percent: number | null) => void): Promise<File> {
-    let last: unknown;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try { return await this.downloadOnce(file, signal, progress); }
+    // What already arrived survives a dropped connection: the next try asks Drive for the rest only.
+    const partial: PartialDownload = { chunks: [], bytes: 0 };
+    for (let attempt = 0; ; attempt++) {
+      const started = Date.now();
+      try { return await this.downloadOnce(file, signal, progress, partial, attempt); }
       catch (error) {
-        last = error;
-        if (!(error instanceof BookDownloadError) || !error.retryable || signal.aborted || attempt === 2) throw error;
-        await new Promise<void>(resolve => setTimeout(resolve, 250 * (attempt + 1)));
+        const base = GoogleDriveLibraryService.RETRY_DELAYS_MS;
+        const delays = GoogleDriveLibraryService.noAnswer(error) ? [...base, ...GoogleDriveLibraryService.NO_ANSWER_EXTRA_DELAYS_MS] : base;
+        const retry = error instanceof BookDownloadError && error.retryable && !signal.aborted && attempt < delays.length;
+        // ms: how long the try lasted - a refusal answers at once, a dropped connection takes seconds.
+        NativeNetworkDiagnostics.log(retry ? "DOWNLOAD_RETRY" : "DOWNLOAD_FAILED", { code: error instanceof BookDownloadError ? error.code : (error as Error)?.name ?? "unknown",
+          status: error instanceof BookDownloadError ? error.status ?? null : null, attempt: attempt + 1, ms: Date.now() - started, received: partial.bytes, expected: Number(file.size) || null,
+          online: typeof navigator === "undefined" ? null : navigator.onLine, format: /\.(pdf|epub|cbr|cbz)$/i.exec(file.name)?.[1]?.toLowerCase() ?? "other" });
+        if (!retry) throw error;
+        await waitForNetwork(signal, delays[attempt]!);
       }
     }
-    throw last;
   }
-  private async downloadOnce(file: GoogleLibraryFile, signal: AbortSignal, progress: (percent: number | null) => void): Promise<File> {
+  private async downloadOnce(file: GoogleLibraryFile, signal: AbortSignal, progress: (percent: number | null) => void, partial: PartialDownload = { chunks: [], bytes: 0 }, attempt = 0): Promise<File> {
     const max = GoogleDriveLibraryService.MAX_BOOK_BYTES, listed = Number(file.size) || 0;
     if (!/\.(pdf|epub|cbr|cbz)$/i.test(file.name)) throw new BookDownloadError("EPUB_INVALID", "VALIDATING", file.id);
     if (listed > max) throw new BookDownloadError("DOWNLOAD_TOO_LARGE", "VALIDATING", file.id);
@@ -253,22 +279,42 @@ export class GoogleDriveLibraryService {
     // download is given up only when the connection stops sending, never for its total time.
     const timed = stallTimeout(signal, GoogleDriveLibraryService.DOWNLOAD_STALL_MS);
     try {
-      const response = await this.request(`files/${encodeURIComponent(file.id)}?alt=media&supportsAllDrives=true`, timed.signal, { id: file.id, key: file.resourceKey });
+      const resume: Record<string, string> = partial.bytes > 0 ? { Range: `bytes=${partial.bytes}-` } : {};
+      const response = await this.request(`files/${encodeURIComponent(file.id)}?alt=media&supportsAllDrives=true`, timed.signal, { id: file.id, key: file.resourceKey }, resume);
+      // Drive's error or sign-in page is never taken for the book.
+      if (looksLikeErrorResponse(response.headers.get("content-type"))) { await response.body?.cancel().catch(() => undefined); throw new BookDownloadError("DOWNLOAD_INVALID_RESPONSE", "DOWNLOADING", file.id, response.status, true); }
+      // Resumed only when Drive sends exactly the rest; anything else starts again from the first byte.
+      const resumed = partial.bytes > 0 && response.status === 206 && new RegExp(`^bytes ${partial.bytes}-`).test(response.headers.get("content-range") ?? "");
+      if (partial.bytes > 0 && !resumed) { partial.chunks = []; partial.bytes = 0; }
+      if (attempt > 0) NativeNetworkDiagnostics.log("DOWNLOAD_RESUMED", { attempt: attempt + 1, fromByte: partial.bytes, status: response.status });
       const reader = response.body?.getReader(); if (!reader) throw new BookDownloadError("MOBILE_API_UNSUPPORTED", "DOWNLOADING", file.id);
       // The size Drive listed, or else the length of the response itself (when it is not
       // compressed); with either, a file that arrives short is never saved as a book.
-      const size = listed || expectedLength(response);
+      const size = listed || (expectedLength(response) ? expectedLength(response) + partial.bytes : 0);
       if (size > max) { await reader.cancel().catch(() => undefined); throw new BookDownloadError("DOWNLOAD_TOO_LARGE", "VALIDATING", file.id); }
-      progress(size ? 0 : null);
-      let bytes = 0; const chunks: BlobPart[] = [];
+      progress(size ? Math.min(100, Math.round(partial.bytes / size * 100)) : null);
       try { while (true) { assertNotAborted(timed.signal); const { done, value } = await reader.read(); if (done) break;
-        timed.touch(); bytes += value.byteLength; if (bytes > max) throw new BookDownloadError("DOWNLOAD_TOO_LARGE", "VALIDATING", file.id);
-        chunks.push(new Uint8Array(value).buffer); progress(size ? Math.min(100, Math.round(bytes / size * 100)) : null);
+        timed.touch(); partial.bytes += value.byteLength; if (partial.bytes > max) throw new BookDownloadError("DOWNLOAD_TOO_LARGE", "VALIDATING", file.id);
+        partial.chunks.push(new Uint8Array(value).buffer); progress(size ? Math.min(100, Math.round(partial.bytes / size * 100)) : null);
       } } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
-      assertNotAborted(timed.signal); if (size && bytes !== size) throw new BookDownloadError("DOWNLOAD_INCOMPLETE", "DOWNLOADING", file.id, undefined, true);
+      assertNotAborted(timed.signal);
+      if (size && partial.bytes < size) throw new BookDownloadError("DOWNLOAD_INCOMPLETE", "DOWNLOADING", file.id, undefined, true);
+      // More than announced: something else was appended. Start over rather than keep it.
+      if (size && partial.bytes > size) { partial.chunks = []; partial.bytes = 0; throw new BookDownloadError("DOWNLOAD_INCOMPLETE", "DOWNLOADING", file.id, undefined, true); }
       StartTelemetry.request(file.id, endpoint, "VALIDATING");
-      const fallback = file.name.endsWith(".epub") ? "application/epub+zip" : file.name.endsWith(".cbz") ? "application/x-cbz" : file.name.endsWith(".cbr") ? "application/x-cbr" : "application/pdf";
-      return new File(chunks, file.name, { type: file.mimeType || fallback });
+      // The bytes say what the file is, whatever Drive and its name claim.
+      const head = new Uint8Array(await new Blob(partial.chunks.slice(0, 4)).slice(0, 1024).arrayBuffer());
+      const checked = checkBookSignature(head, file.name);
+      if (!checked.ok) {
+        partial.chunks = []; partial.bytes = 0;
+        if (checked.reason === "ERROR_PAGE") throw new BookDownloadError("DOWNLOAD_INVALID_RESPONSE", "VALIDATING", file.id, undefined, true);
+        throw new BookDownloadError("FILE_FORMAT_MISMATCH", "VALIDATING", file.id);
+      }
+      if (checked.name !== file.name) NativeNetworkDiagnostics.log("DOWNLOAD_FORMAT_CORRECTED", { from: /\.([^.]+)$/.exec(file.name)?.[1] ?? "", to: checked.format });
+      NativeNetworkDiagnostics.log("DOWNLOAD_COMPLETE", { bytes: partial.bytes, attempts: attempt + 1, format: checked.format });
+      const book = new File(partial.chunks, checked.name, { type: checked.type });
+      // The file holds its own copy: the received pieces are let go at once (a large comic is not kept twice).
+      partial.chunks = []; return book;
     } catch (error) {
       const typed = this.classifyDownloadError(error, file.id, timed.timedOut);
       StartTelemetry.failed(file.id, endpoint, typed.stage, error, typed.status); throw typed;
@@ -288,8 +334,20 @@ export class GoogleDriveLibraryService {
     if (error instanceof DOMException && error.name === "AbortError") return new BookDownloadError("DOWNLOAD_NETWORK_FAILED", "DOWNLOADING", bookId, undefined, true, error);
     return new BookDownloadError(globalThis.navigator?.onLine === false ? "DOWNLOAD_NETWORK_FAILED" : "DOWNLOAD_CORS_FAILED", "DOWNLOADING", bookId, undefined, true, error);
   }
+  /**
+   * A listing, metadata or catalog read that failed. A request the network dropped, or that ran
+   * out of time, says nothing about the folder: it is a connection failure to retry, never
+   * "cancelled" and never a reason to treat the folder as empty. In the WebView, a refusal sent
+   * without a CORS header (Google's "Sorry…" page) also arrives as a bare network error.
+   */
+  private readFailure(error: unknown, timedOut: boolean, signal: AbortSignal): unknown {
+    if (error instanceof GoogleDriveRequestError) return this.accessError(error.status, error.reason);
+    if (signal.aborted) return error;
+    if (timedOut || error instanceof TypeError) return new GoogleDriveAccessError("DRIVE_CONNECTION_FAILED");
+    return error;
+  }
   private accessError(status: number, reason?: string): GoogleDriveAccessError {
-    if (status === 429 || ["rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded", "quotaExceeded"].includes(reason ?? "")) return new GoogleDriveAccessError("DRIVE_RATE_LIMITED");
+    if (status === 429 || ["rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded", "quotaExceeded", "automatedQueries"].includes(reason ?? "")) return new GoogleDriveAccessError("DRIVE_RATE_LIMITED");
     if (["keyInvalid", "accessNotConfigured", "ipRefererBlocked", "forbidden"].includes(reason ?? "")) return new GoogleDriveAccessError("DRIVE_PUBLIC_KEY_REJECTED");
     if (status === 401) return new GoogleDriveAccessError("DRIVE_ACCOUNT_NOT_AUTHORIZED");
     if (status === 403) return new GoogleDriveAccessError("DRIVE_FOLDER_FORBIDDEN");
@@ -298,6 +356,8 @@ export class GoogleDriveLibraryService {
   }
 }
 
+/** Bytes already received for one file: kept across tries so a dropped connection resumes. */
+interface PartialDownload { chunks: BlobPart[]; bytes: number }
 function assertNotAborted(signal: AbortSignal): void { if (signal.aborted) throw new DOMException("Download cancelado.", "AbortError"); }
 function audioMime(name: string): string {
   const extension = name.split(".").pop()?.toLocaleLowerCase("en-US");
@@ -330,6 +390,6 @@ export function stallTimeout(parent: AbortSignal, idleMilliseconds: number): { s
 function portableTimeout(parent: AbortSignal, milliseconds: number): { signal: AbortSignal; timedOut: boolean; dispose(): void } {
   const controller = new AbortController(); let timedOut = false;
   const abort = (): void => controller.abort(); parent.addEventListener("abort", abort, { once: true });
-  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, milliseconds);
+  const timer = setTimeout(() => { timedOut = true; TIMED_OUT_SIGNALS.add(controller.signal); controller.abort(); }, milliseconds);
   return { signal: controller.signal, get timedOut() { return timedOut; }, dispose: () => { clearTimeout(timer); parent.removeEventListener("abort", abort); } };
 }

@@ -79,8 +79,22 @@ public final class ComicSegmentationPlugin extends Plugin {
     /** Two masks this nested are one balloon detected twice. */
     private static final float DUPLICATE_CONTAINMENT = 0.85f;
 
+    /**
+     * ONNX Runtime 1.22 (the first with 16 KB-aligned 64-bit libraries, which Google Play requires)
+     * needs Android 7. The app still runs on Android 6, where it is never loaded: comics open there
+     * without tappable balloons, as when the model is missing (MobileSamComicSegmentation.ts).
+     */
+    static boolean runtimeSupported(int sdk) { return sdk >= 24; }
+
+    private boolean unsupported(PluginCall call) {
+        if (runtimeSupported(android.os.Build.VERSION.SDK_INT)) return false;
+        call.reject("A segmentação de balões precisa do Android 7 ou mais novo.", "COMIC_ML_NATIVE_UNAVAILABLE");
+        return true;
+    }
+
     @PluginMethod
     public void segment(PluginCall call) {
+        if (unsupported(call)) return;
         final String encoded = call.getString("imageBase64");
         final JSArray prompts = call.getArray("prompts");
         if (encoded == null || encoded.isEmpty() || prompts == null || prompts.length() == 0) {
@@ -102,6 +116,7 @@ public final class ComicSegmentationPlugin extends Plugin {
      */
     @PluginMethod
     public void segmentBalloons(PluginCall call) {
+        if (unsupported(call)) return;
         final String encoded = call.getString("imageBase64");
         if (encoded == null || encoded.isEmpty()) {
             call.reject("Página ausente.", "COMIC_ML_INVALID_REQUEST");
@@ -117,8 +132,10 @@ public final class ComicSegmentationPlugin extends Plugin {
         final long totalStarted = System.nanoTime();
         Bitmap source = null, resized = null, detectorInput = null;
         try {
+            final boolean reused; synchronized (sessionLock) { reused = encoder != null && decoder != null && detector != null; }
             ensureSessions();
             ensureDetector();
+            Log.i(TAG, "COMIC_ML_SESSIONS page=" + pageIndex + " " + (reused ? "reused" : "loaded"));
             byte[] bytes = Base64.decode(encoded, Base64.DEFAULT);
             BitmapFactory.Options bounds = new BitmapFactory.Options(); bounds.inJustDecodeBounds = true;
             BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
@@ -159,6 +176,14 @@ public final class ComicSegmentationPlugin extends Plugin {
                 ocrBoxes.add(new float[]{(float) box.getDouble(0), (float) box.getDouble(1), (float) box.getDouble(2), (float) box.getDouble(3)});
             }
             List<ComicBalloonPlanner.Balloon> balloons = ComicBalloonPlanner.plan(detections, ocrBoxes, spaceHeight);
+            // MobileSAM only cuts out balloons with lettering: on a page without one, every balloon below
+            // would be skipped as "no-text" and the result is empty anyway. So the encoder - the costliest
+            // step, 3 to 5 s on a mid-range phone - does not run at all; the answer is the very same.
+            if (!anyLettered(balloons)) {
+                for (int b = 0; b < balloons.size(); b++) Log.i(TAG, "COMIC_ML_BALLOON id=b" + b + " det=" + balloons.get(b).detScore + " result=no-text");
+                resolveBalloons(call, new ArrayList<>(), geometry, pageIndex, detections.size(), 0, 0, detectorMs, 0, totalStarted, true);
+                return;
+            }
 
             // 2. MobileSAM on the same page.
             final int width = geometry.modelWidth, height = geometry.modelHeight;
@@ -217,28 +242,7 @@ public final class ComicSegmentationPlugin extends Plugin {
                     if (duplicate) Log.i(TAG, "COMIC_ML_BALLOON id=" + value.id + " result=duplicate-mask");
                     else kept.add(value);
                 }
-                kept.sort((a, b) -> a.id.compareTo(b.id));
-                JSArray regions = new JSArray();
-                for (BalloonMask value : kept) regions.put(value.json(width, geometry));
-                JSObject result = new JSObject();
-                result.put("modelVersion", BALLOON_MODEL_VERSION);
-                result.put("analysisWidth", width);
-                result.put("analysisHeight", height);
-                result.put("detectorMs", detectorMs);
-                result.put("encoderMs", encoderMs);
-                result.put("totalMs", elapsedMs(totalStarted));
-                result.put("detected", detected);
-                result.put("split", splitCount);
-                result.put("peakEstimateBytes", (long) width * height * 4L + 3L * DETECTOR_SIDE * DETECTOR_SIDE * 4L);
-                final long javaHeapBytes = Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
-                final long nativeHeapBytes = Debug.getNativeHeapAllocatedSize();
-                result.put("javaHeapUsedBytes", javaHeapBytes);
-                result.put("nativeHeapAllocatedBytes", nativeHeapBytes);
-                result.put("regions", regions);
-                Log.i(TAG, "COMIC_ML_BALLOON_PAGE model=" + BALLOON_MODEL_VERSION + " page=" + pageIndex + " detections=" + detections.size()
-                    + " balloons=" + detected + " accepted=" + kept.size() + " split=" + splitCount + " detectorMs=" + detectorMs
-                    + " encoderMs=" + encoderMs + " totalMs=" + elapsedMs(totalStarted) + " nativeHeapBytes=" + nativeHeapBytes);
-                call.resolve(result);
+                resolveBalloons(call, kept, geometry, pageIndex, detections.size(), detected, splitCount, detectorMs, encoderMs, totalStarted, false);
             }
         } catch (Throwable error) {
             Log.e(TAG, "COMIC_ML_FAILED class=" + error.getClass().getSimpleName(), error);
@@ -248,8 +252,43 @@ public final class ComicSegmentationPlugin extends Plugin {
             if (detectorInput != null && !detectorInput.isRecycled()) detectorInput.recycle();
             if (resized != null && !resized.isRecycled()) resized.recycle();
             if (source != null && !source.isRecycled()) source.recycle();
-            closeSessions();
+            afterPage();
         }
+    }
+
+    /** Whether any planned balloon carries lettering: only those are cut out by MobileSAM. */
+    static boolean anyLettered(List<ComicBalloonPlanner.Balloon> balloons) {
+        for (ComicBalloonPlanner.Balloon balloon : balloons) if (balloon.hasText) return true;
+        return false;
+    }
+
+    /** The page's answer, the same whether MobileSAM ran or was not needed (encoderSkipped). */
+    private void resolveBalloons(PluginCall call, List<BalloonMask> kept, ComicModelGeometry geometry, int pageIndex, int detectionCount,
+                                 int detected, int splitCount, long detectorMs, long encoderMs, long totalStarted, boolean encoderSkipped) throws Exception {
+        final int width = geometry.modelWidth, height = geometry.modelHeight;
+        kept.sort((a, b) -> a.id.compareTo(b.id));
+        JSArray regions = new JSArray();
+        for (BalloonMask value : kept) regions.put(value.json(width, geometry));
+        JSObject result = new JSObject();
+        result.put("modelVersion", BALLOON_MODEL_VERSION);
+        result.put("analysisWidth", width);
+        result.put("analysisHeight", height);
+        result.put("detectorMs", detectorMs);
+        result.put("encoderMs", encoderMs);
+        result.put("encoderSkipped", encoderSkipped);
+        result.put("totalMs", elapsedMs(totalStarted));
+        result.put("detected", detected);
+        result.put("split", splitCount);
+        result.put("peakEstimateBytes", (long) width * height * 4L + 3L * DETECTOR_SIDE * DETECTOR_SIDE * 4L);
+        final long javaHeapBytes = Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
+        final long nativeHeapBytes = Debug.getNativeHeapAllocatedSize();
+        result.put("javaHeapUsedBytes", javaHeapBytes);
+        result.put("nativeHeapAllocatedBytes", nativeHeapBytes);
+        result.put("regions", regions);
+        Log.i(TAG, "COMIC_ML_BALLOON_PAGE model=" + BALLOON_MODEL_VERSION + " page=" + pageIndex + " detections=" + detectionCount
+            + " balloons=" + detected + " accepted=" + kept.size() + " split=" + splitCount + " detectorMs=" + detectorMs
+            + " encoderMs=" + encoderMs + (encoderSkipped ? " encoder=skipped" : "") + " totalMs=" + elapsedMs(totalStarted) + " nativeHeapBytes=" + nativeHeapBytes);
+        call.resolve(result);
     }
 
     /** One MobileSAM decode for a balloon prompt, mapped from prompt space to the model input. */
@@ -292,12 +331,24 @@ public final class ComicSegmentationPlugin extends Plugin {
         }
     }
 
+    /** The same options for the three models. (allow_spinning=0 was tried in Phase 1 and reverted: on the
+     *  bench it made each page ~9% slower without lowering CPU use; to be measured on a phone before any retry.) */
+    private static OrtSession.SessionOptions sessionOptions() throws OrtException {
+        OrtSession.SessionOptions options = new OrtSession.SessionOptions();
+        options.setIntraOpNumThreads(Math.max(1, Math.min(2, Runtime.getRuntime().availableProcessors())));
+        options.setInterOpNumThreads(1);
+        // Without ORT's CPU arena (and its memory patterns) every run gives its buffers back: sessions can
+        // stay open across pages without the native heap growing. On the bench, 60 pages: about half the
+        // memory of closing after each page (closed sessions left the heap fragmented), and 25% faster.
+        options.setCPUArenaAllocator(false);
+        options.setMemoryPatternOptimization(false);
+        return options;
+    }
+
     private void ensureDetector() throws IOException, OrtException {
         synchronized (sessionLock) {
             if (detector != null) return;
-            OrtSession.SessionOptions options = new OrtSession.SessionOptions();
-            options.setIntraOpNumThreads(Math.max(1, Math.min(2, Runtime.getRuntime().availableProcessors())));
-            options.setInterOpNumThreads(1);
+            OrtSession.SessionOptions options = sessionOptions();
             detector = environment.createSession(materializeModel(DETECTOR_MODEL), options);
             Log.i(TAG, "COMIC_ML_DETECTOR_READY model=" + DETECTOR_MODEL);
         }
@@ -611,9 +662,7 @@ public final class ComicSegmentationPlugin extends Plugin {
         synchronized (sessionLock) {
             if (encoder != null && decoder != null) return;
             environment = OrtEnvironment.getEnvironment();
-            OrtSession.SessionOptions options = new OrtSession.SessionOptions();
-            options.setIntraOpNumThreads(Math.max(1, Math.min(2, Runtime.getRuntime().availableProcessors())));
-            options.setInterOpNumThreads(1);
+            OrtSession.SessionOptions options = sessionOptions();
             // Loading a model through byte[] keeps both Java's asset copy and ORT's native
             // copy alive. Materialising the immutable APK asset once lets ORT map it from a
             // file instead, which is important on long progressive conversions.
@@ -621,6 +670,66 @@ public final class ComicSegmentationPlugin extends Plugin {
             decoder = environment.createSession(materializeModel("sam_mask_decoder_single.onnx"), options);
             Log.i(TAG, "COMIC_ML_READY model=" + MODEL_VERSION + " runtime=onnxruntime-android");
         }
+    }
+
+    /** Sessions stay loaded between pages, and leave after this long without one. */
+    static final long IDLE_CLOSE_MS = 45_000;
+    /** Above this native heap after a page, the sessions are closed at once (as before). */
+    static final long NATIVE_HEAP_BUDGET_BYTES = 600L * 1024 * 1024;
+    /** A device with this little Java heap per app (or flagged low-RAM) keeps closing after every page. */
+    static final int LOW_MEMORY_CLASS_MB = 192;
+    private final java.util.concurrent.ScheduledExecutorService idleTimer = Executors.newSingleThreadScheduledExecutor();
+    private volatile long lastPageAt = 0;
+    private java.util.concurrent.ScheduledFuture<?> idleClose;
+    private android.content.ComponentCallbacks2 trimCallbacks;
+
+    /** Whether to keep the models loaded for the next page. */
+    static boolean keepSessions(boolean lowRamDevice, int memoryClassMb, long nativeHeapBytes) {
+        return !lowRamDevice && memoryClassMb > LOW_MEMORY_CLASS_MB && nativeHeapBytes < NATIVE_HEAP_BUDGET_BYTES;
+    }
+
+    /** After each balloon page (on the work thread): keep the sessions for the next one, or let them go. */
+    private void afterPage() {
+        lastPageAt = System.currentTimeMillis();
+        android.app.ActivityManager activity = (android.app.ActivityManager) getContext().getSystemService(android.content.Context.ACTIVITY_SERVICE);
+        boolean lowRam = activity == null || activity.isLowRamDevice();
+        int memoryClass = activity == null ? 0 : activity.getMemoryClass();
+        long heap = Debug.getNativeHeapAllocatedSize();
+        if (!keepSessions(lowRam, memoryClass, heap)) { releaseSessions("budget lowRam=" + lowRam + " memoryClass=" + memoryClass + " nativeHeapBytes=" + heap); return; }
+        synchronized (idleTimer) {
+            if (idleClose != null) idleClose.cancel(false);
+            if (!idleTimer.isShutdown()) idleClose = idleTimer.schedule(() -> runOnWorker(() -> {
+                if (System.currentTimeMillis() - lastPageAt >= IDLE_CLOSE_MS) releaseSessions("idle");
+            }), IDLE_CLOSE_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+        }
+    }
+
+    /** Closing happens on the work thread, so never under a page being processed. */
+    private void runOnWorker(Runnable task) { try { executor.execute(task); } catch (java.util.concurrent.RejectedExecutionException ignored) { /* shutting down */ } }
+
+    private void releaseSessions(String reason) {
+        boolean open;
+        synchronized (sessionLock) { open = encoder != null || decoder != null || detector != null; }
+        closeSessions();
+        if (open) Log.i(TAG, "COMIC_ML_RELEASED reason=" + reason);
+    }
+
+    @Override public void load() {
+        super.load();
+        trimCallbacks = new android.content.ComponentCallbacks2() {
+            @Override public void onTrimMemory(int level) {
+                // Android asks for memory (or the app went to the background): the models go first.
+                if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) runOnWorker(() -> releaseSessions("trim level=" + level));
+            }
+            @Override public void onConfigurationChanged(android.content.res.Configuration configuration) { }
+            @Override public void onLowMemory() { runOnWorker(() -> releaseSessions("low-memory")); }
+        };
+        getContext().registerComponentCallbacks(trimCallbacks);
+    }
+
+    @Override protected void handleOnPause() {
+        runOnWorker(() -> releaseSessions("background"));
+        super.handleOnPause();
     }
 
     private void closeSessions() {
@@ -700,6 +809,8 @@ public final class ComicSegmentationPlugin extends Plugin {
     private static String safeId(String value) { return value.replaceAll("[^a-zA-Z0-9_-]", "_"); }
 
     @Override protected void handleOnDestroy() {
+        idleTimer.shutdownNow();
+        if (trimCallbacks != null) getContext().unregisterComponentCallbacks(trimCallbacks);
         executor.shutdownNow();
         closeSessions();
         super.handleOnDestroy();

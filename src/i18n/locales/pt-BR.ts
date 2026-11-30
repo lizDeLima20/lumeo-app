@@ -1,6 +1,7 @@
 import { EXTERNAL_LIBRARY_PT } from "../ExternalLibraryTranslations";
 import { INTERFACE_PT } from "./interface";
 import { SCREENS_PT } from "./screens";
+import { STUDIO_PT } from "./studio";
 
 /**
  * Base catalogue for the interface. Content from user books is deliberately
@@ -11,6 +12,7 @@ export const PT_BR = {
   ...EXTERNAL_LIBRARY_PT,
   ...INTERFACE_PT,
   ...SCREENS_PT,
+  ...STUDIO_PT,
   "reader.back": "Voltar para biblioteca", "reader.pagePicker": "Ir para uma página", "reader.settings": "Configurações de leitura",
   "reader.navigation": "Abrir sumário, busca e mapa", "reader.notebook": "Abrir Caderno", "reader.bookmark": "Marcar posição",
   "reader.study": "Abrir marcações", "reader.previousPage": "Página anterior", "reader.nextPage": "Próxima página", "reader.previousSpread": "Página dupla anterior", "reader.nextSpread": "Próxima página dupla",
@@ -98,7 +100,7 @@ export const PT_BR = {
   "reader.scan.oldDocument": "Documento antigo", "reader.scan.manga": "Mangá", "reader.scan.blackWhite": "Preto e branco",
   "reader.scan.highContrast": "Contraste alto", "reader.scan.soft": "Suave", "reader.scan.normal": "Normal", "reader.manga.mode": "Modo mangá",
   "reader.manga.direction": "Direção de leitura", "reader.ocr.textUnavailable": "Texto não reconhecido.", "reader.regionHighlight.markArea": "Marcar área",
-  "reader.progress.label": "Progresso de leitura", "reader.resume.continuing": "Continuando de onde você parou",
+  "reader.progress.label": "Progresso de leitura", "reader.resume.continuing": "Continuando de onde você parou", "reader.copied": "Trecho copiado", "reader.notebookNoText": "O Caderno funciona em livros com texto. Este PDF é formado por imagens", "reader.copyFailed": "Não foi possível copiar o trecho",
   "reader.focus.enabled": "Modo foco ativado", "reader.focus.disabled": "Modo foco desativado",
   "reader.fullscreen.enter": "Entrar em tela cheia", "reader.fullscreen.exit": "Sair da tela cheia", "reader.pagination.reflow": "Reflow", "reader.pagination.original": "Página original",
   "pwa.install": "Instalar aplicativo", "offline.status": "Você está offline", "offline.reconnecting": "Reconectando…",
@@ -108,7 +110,7 @@ export const PT_BR = {
   "storage.clearTemporary": "Limpar cache temporário", "storage.temporaryCleared": "Cache temporário limpo.", "storage.lowSpace": "Seu dispositivo está com pouco espaço disponível.",
   "storage.local": "Local", "storage.persistent": "Persistente", "storage.unavailable": "indisponível", "storage.chooseFolder": "Escolher pasta da biblioteca", "storage.folderAuthorized": "Pasta da biblioteca autorizada.", "storage.folderSelectionCancelled": "A seleção da pasta foi cancelada.", "storage.authorizeFolder": "Autorizar pasta", "storage.folderNeedsAuthorization": "A biblioteca está nesta pasta. Autorize o acesso para continuar.", "backup.light": "Backup leve", "backup.full": "Backup completo",
   "recovery.repair": "Tentar reparar", "update.available": "Nova versão disponível", "update.now": "Atualizar agora", "update.later": "Depois",
-  "diagnostics.title": "Diagnóstico", "diagnostics.copy": "Copiar diagnóstico", "recovery.startupFailed": "Não foi possível iniciar o Lumeo",
+  "diagnostics.title": "Diagnóstico", "diagnostics.copy": "Copiar diagnóstico", "diagnostics.copied": "Diagnóstico copiado. Cole-o na mensagem para o suporte.", "diagnostics.copyFailed": "Não foi possível copiar o diagnóstico. Tente novamente.", "recovery.startupFailed": "Não foi possível iniciar o Lumeo",
   "recovery.startupFailedHelp": "Tente recarregar. Se persistir, abra o diagnóstico ou use a recuperação local.",
   "library.deleteBook": "Excluir livro", "library.deleteConfirm": "Excluir este livro deste dispositivo? O arquivo, a capa, o progresso e os dados vinculados somente a ele serão removidos.",
   "library.duplicateBook": "Este livro já está na sua biblioteca.", "library.versionConflict": "Já existe outra versão deste livro na biblioteca.",

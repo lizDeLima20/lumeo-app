@@ -139,7 +139,8 @@ describe("Política de Privacidade", () => {
   });
 
   it("nomeia o que o código usa, em todos os idiomas", () => {
-    const named = ["Firebase Authentication", "Cloud Functions", "Cloud Firestore", "Google Play", "Hotmart", "AdMob", "MyMemory", "dictionaryapi.dev", "drive.readonly", "Limited Use"];
+    // Sign-in is Firebase Authentication; Lumeo's server (purchases, rewarded videos) is Supabase.
+    const named = ["Firebase Authentication", "Supabase", "Google Play", "AdMob", "MyMemory", "dictionaryapi.dev", "drive.readonly", "Limited Use"];
     for (const [locale, policy] of policies) {
       const text = JSON.stringify(policy);
       for (const name of named) assert.ok(text.includes(name), `${locale}: ${name}`);
@@ -154,7 +155,7 @@ describe("Política de Privacidade", () => {
     assert.match(read("android/app/src/main/java/com/lumeo/reader/FirebaseAccountPlugin.java"), /getPhotoUrl/);
     assert.match(read("firestore.rules"), /allow write: if false/);
     assert.doesNotMatch(read("android/app/build.gradle"), /firebase-analytics|firebase-crashlytics/);
-    assert.deepEqual([...MONETIZATION.adRoutes], ["home", "library", "explore"]);
+    assert.deepEqual([...MONETIZATION.adRoutes], ["library", "genre", "explore", "book", "audiobooks"]);
   });
 
   it("a versão de Portugal não usa vocabulário brasileiro", () => assert.doesNotMatch(JSON.stringify(PRIVACY_POLICY["pt-PT"]), BRAZILIAN));

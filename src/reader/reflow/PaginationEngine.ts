@@ -14,6 +14,10 @@ export interface PaginationMetrics {
   /** When present, lines are broken by measuring words in the real font instead of by an
    *  average character width. */
   measure?: TextMeasure;
+  /** Pages that keep a band free below their text (a banner's place): the page starting at `offset`,
+   *  and the `pages - 1` after it (an open book's spread), are `height` px shorter. What no longer
+   *  fits moves on to the following page; every other page keeps the full height. */
+  reserves?: readonly { offset: number; height: number; pages?: number }[];
 }
 
 interface Layout { width: number; lineHeight: number; headingLineHeight: number; paragraphGap: number; headingGap: number; measure: TextMeasure; splitLongWords: boolean; }
@@ -25,9 +29,21 @@ export class PaginationEngine {
 
   public paginate(document: ReaderDocument, metrics: PaginationMetrics): ReaderPage[] {
     const layout = this.layout(metrics);
-    const usableHeight = metrics.content ? metrics.content.height : Math.max(240, metrics.height - 2 * metrics.margin), pages: ReaderPage[] = [];
+    const fullHeight = metrics.content ? metrics.content.height : Math.max(240, metrics.height - 2 * metrics.margin), pages: ReaderPage[] = [];
+    const reserves = (metrics.reserves ?? []).filter(reserve => reserve.height > 0);
+    let band: { height: number; pages: number } | null = null;
+    /** The height a page starting at `start` may fill. Never less than half a page. */
+    const heightFor = (start: number): number => {
+      const reserve = reserves.find(item => item.offset === start);
+      if (reserve) band = { height: reserve.height, pages: Math.max(1, reserve.pages ?? 1) };
+      if (!band) return fullHeight;
+      const height = Math.max(fullHeight / 2, fullHeight - band.height);
+      band = band.pages > 1 ? { height: band.height, pages: band.pages - 1 } : null;
+      return height;
+    };
+    let usableHeight = heightFor(0);
     let current: ReaderPage = { index: 0, paragraphs: [], startOffset: 0, endOffset: 0 }, offset = 0, used = 0;
-    const push = () => { current.endOffset = offset; if (current.paragraphs.length || !pages.length) pages.push(current); current = { index: pages.length, paragraphs: [], startOffset: offset, endOffset: offset }; used = 0; };
+    const push = () => { current.endOffset = offset; if (current.paragraphs.length || !pages.length) pages.push(current); current = { index: pages.length, paragraphs: [], startOffset: offset, endOffset: offset }; used = 0; usableHeight = heightFor(offset); };
     for (let paragraphIndex = 0; paragraphIndex < document.paragraphs.length; paragraphIndex++) {
       const paragraph = document.paragraphs[paragraphIndex]!, next = document.paragraphs[paragraphIndex + 1], height = this.blockHeight(paragraph.text, paragraph.kind, layout);
       /* A visual leaf may divide a physical PDF page, but it never blends two physical

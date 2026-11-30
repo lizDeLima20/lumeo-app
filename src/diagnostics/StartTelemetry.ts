@@ -3,7 +3,11 @@ export type BookDownloadCode =
   | "CATALOG_BOOK_NOT_FOUND" | "DOWNLOAD_URL_FAILED" | "DOWNLOAD_HTTP_401" | "DOWNLOAD_HTTP_403"
   | "DOWNLOAD_HTTP_404" | "DOWNLOAD_HTTP_429" | "DOWNLOAD_CORS_FAILED" | "DOWNLOAD_NETWORK_FAILED" | "EPUB_INVALID"
   | "INDEXEDDB_SAVE_FAILED" | "DOWNLOAD_ALREADY_RUNNING" | "MOBILE_API_UNSUPPORTED" | "DOWNLOAD_TIMEOUT"
-  | "DOWNLOAD_TOO_LARGE" | "DOWNLOAD_INCOMPLETE" | "DOWNLOAD_NOT_DOWNLOADABLE";
+  | "DOWNLOAD_TOO_LARGE" | "DOWNLOAD_INCOMPLETE" | "DOWNLOAD_NOT_DOWNLOADABLE"
+  /** Drive answered with an error or sign-in page (HTML/JSON) instead of the file. */
+  | "DOWNLOAD_INVALID_RESPONSE"
+  /** The bytes are complete but are not a PDF, EPUB, CBR or CBZ at all. */
+  | "FILE_FORMAT_MISMATCH";
 
 export class BookDownloadError extends Error {
   public constructor(public readonly code: BookDownloadCode, public readonly stage: BookDownloadStage,

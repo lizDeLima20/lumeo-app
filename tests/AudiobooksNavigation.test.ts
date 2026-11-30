@@ -68,9 +68,9 @@ it("exibe o player principal e as coleções em carrossel horizontal", () => {
   assert.match(styles, /\.audiobook-collections-carousel \{[^}]*overflow-x:auto/);
   assert.match(styles, /\.audiobook-main-player \{[^}]*justify-items:center/);
   assert.match(view, /collectionArt\(collection\)/);
-  // First touch opens the LP, the second closes it. The card is kept between touches (it is not
-  // rebuilt), so the toggle compares with the collection open now.
-  assert.match(view, /const closing = selectedCollectionId === collection\.id; selectedCollectionId = closing \? "" : collection\.id;/);
+  // A touch opens the LP; touching the open one again goes up a level (a source closes). The card
+  // is kept between touches (it is not rebuilt), so the toggle compares with the folder open now.
+  assert.match(view, /closing = selectedCollectionId === current\.id;\s*selectedCollectionId = closing \? current\.parentId \?\? "" : current\.id;/);
   // 46% of the disc's width puts its centre on the sleeve's edge: half of it outside (was 48%).
   assert.match(styles, /\.audiobook-collection-card\.is-expanded \.audiobook-lp__disc \{ transform:translateX\(46%\)/);
 });

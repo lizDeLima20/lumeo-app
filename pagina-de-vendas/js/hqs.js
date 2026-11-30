@@ -1,11 +1,13 @@
 import { SALES_CONFIG, bindCommercialActions, money, mountHeader } from "./shared.js";
 import { mountMobileCtaVisibility } from "./mobile-cta.js";
 import { mountAnalyticsConsent } from "./sales-consent.js";
-import { mountHqsTracking } from "./hqs-tracking.js";
-import { mountHqsTestimonials } from "./hqs-testimonials-marquee.js?v=20261024-loop4";
-import { mountHqsArtHero } from "./hqs-art-hero.js?v=20261024-6";
+import { mountHqsTracking } from "./hqs-tracking.js?v=20261026-us-price";
+import { mountHqsTestimonials } from "./hqs-testimonials-marquee.js?v=20261026-en-us";
+import { mountHqsArtHero } from "./hqs-art-hero.js?v=20261026-us-art";
 import { mountHqsBonusCarousel } from "./hqs-bonus-carousel.js?v=20261024-loop4";
+import { localizeHqsPage } from "./hqs-i18n.js?v=20261026-en-us";
 
+localizeHqsPage();
 mountHeader(document.querySelector("[data-sales-header]"));
 mountHqsArtHero();
 mountHqsBonusCarousel();
@@ -14,13 +16,34 @@ mountAnalyticsConsent();
 mountHqsTracking({ checkoutUrl: SALES_CONFIG.checkoutUrls.hqs });
 bindCommercialActions();
 document.querySelector("[data-sales-year]").textContent = String(new Date().getFullYear());
-document.querySelectorAll("[data-sales-price]").forEach((node) => { node.textContent = money(SALES_CONFIG.price); });
+const isUsPage = document.documentElement.lang.toLowerCase().startsWith("en");
+const displayedPrice = isUsPage ? SALES_CONFIG.hqsUsPrice : SALES_CONFIG.price;
+const displayedCurrency = isUsPage ? SALES_CONFIG.hqsUsCurrency : SALES_CONFIG.currency;
+document.querySelectorAll("[data-sales-price]").forEach((node) => { node.textContent = money(displayedPrice, displayedCurrency); });
 
 function mountTutorials() {
   const videos = [...document.querySelectorAll("[data-hqs-tutorial]")];
   if (!videos.length) return;
 
-  const timelines = {
+  const isEnglish = document.documentElement.lang.toLowerCase().startsWith("en");
+  const timelines = isEnglish ? {
+    "hqs-drive": [
+      [0, "See how easy it is to add your comics to Lumeo."],
+      [2, "Start by pasting your Google Drive folder link."],
+      [4.6, "Select Comics & Manga to categorize the folder."],
+      [10.1, "Tap Add and wait for your library to load."],
+      [14.1, "You're all set. Browse the covers and choose what to read next."],
+    ],
+    "hqs-reading": [
+      [0, "Take a look at Lumeo's comic-reading interface."],
+      [5, "Available features may vary by file and app version."],
+      [8.8, "Automatic speech-bubble enlargement may not work on every page."],
+      [13, "Customize the look and feel of your reading experience."],
+      [15.6, "Choose your theme, brightness, and other available preferences."],
+      [18.2, "Stay focused with Lumeo's Pomodoro timer."],
+      [22.1, "Set reminders to keep your reading routine on track."],
+    ],
+  } : {
     "hqs-drive": [
       [0, "Veja como é fácil adicionar suas HQs ao Lumeo."],
       [2, "Comece colando o link da pasta do Google Drive."],

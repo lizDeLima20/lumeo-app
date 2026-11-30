@@ -58,13 +58,18 @@ import { DeviceConflictView } from "../views/DeviceConflictView";
 import { GenreView } from "../views/GenreView";
 import { HeaderView } from "../views/HeaderView";
 import { HomeView } from "../views/HomeView";
+import { LumeoStudio } from "../studio/LumeoStudio";
+import { StudioView } from "../views/studio/StudioView";
 import { AudiobooksView } from "../views/AudiobooksView";
 import { LibraryView } from "../views/LibraryView";
 import { LoginView } from "../views/LoginView";
 import { AccountGateView } from "../views/AccountGateView";
 import { LanguageChoiceView } from "../views/LanguageChoiceView";
 import { driveShelfPath, pendingDriveShelfMoves, shelfForDriveFolder } from "../services/DriveShelves";
+import { retitledCatalogBooks } from "../services/DriveCatalogTitles";
 import { FirebaseAccount, type FirebaseAccountUser } from "../services/FirebaseAccount";
+import { PlayReviewAccess } from "../services/PlayReviewAccess";
+import { LEGACY_NAMESPACE, libraryNamespace } from "../services/LegacyLibrary";
 import { OnboardingView } from "../views/OnboardingView";
 import { ReaderView } from "../views/ReaderView";
 import { RegisterView } from "../views/RegisterView";
@@ -72,6 +77,9 @@ import { SettingsView } from "../views/SettingsView";
 import { PremiumView } from "../views/PremiumView";
 import { PremiumManager } from "../monetization/PremiumManager";
 import { AdsController } from "../monetization/AdsController";
+import { RewardGate, nativeRewardServer } from "../monetization/RewardGate";
+import { PreviewRewardServer } from "../monetization/PreviewRewardServer";
+import { DialogRewardPrompts } from "../views/RewardPrompts";
 import { CatalogExplorerView } from "../views/CatalogExplorerView";
 import { CatalogBookView } from "../views/CatalogBookView";
 import { CatalogGenreDialog } from "../views/CatalogGenreDialog";
@@ -82,29 +90,42 @@ import { I18nManager } from "../i18n/I18nManager";
 import { AppState } from "./AppState";
 import { Router, type RouteName } from "./Router";
 import { ComicReaderView } from "../views/ComicReaderView";
+import { ShareInvite, type ShareInviteDue } from "../views/ShareInvite";
+import { ShareInvitePolicy } from "../services/ShareInvitePolicy";
+import { ShareLumeo } from "../services/ShareLumeo";
+import type { ShareableContent } from "../services/ContentShare";
+import { ShareContentResolver } from "../services/ShareContentResolver";
 import { ComicContentTypeResolver } from "../reader/comic/ComicContentType";
 import { ComicPreparationQueue } from "../reader/comic/interaction/ComicPreparationQueue";
 import { CollectionBrowserView } from "../views/CollectionBrowserView";
 import { DriveCollectionGenreView } from "../views/DriveCollectionGenreView";
 import { DriveCollectionService } from "../services/DriveCollectionService";
+import { comicDetailsTrail } from "../services/ComicDetailsTrail";
 import { CollectionImportService } from "../services/CollectionImportService";
 import { ComicDetailsView } from "../views/ComicDetailsView";
 import type { DriveFolderEntry, DriveFolderListing } from "../services/DriveCollectionService";
 import { PersonalDriveImporter, copyBook } from "../services/PersonalDriveImporter";
 import { GoogleDriveLibraryService } from "../external/GoogleDriveLibraryService";
-import { GoogleDriveLibraryRepository } from "../external/GoogleDriveLibraryRepository";
+import { GoogleDriveLibraryRepository, type GoogleDriveLibraryEntry } from "../external/GoogleDriveLibraryRepository";
 import { PersonalDriveLibraryView } from "../views/PersonalDriveLibraryView";
 import { AudiobookFileRepository } from "../repositories/AudiobookFileRepository";
 import { AudiobookProgressRepository } from "../repositories/AudiobookProgressRepository";
 import { LocalAudiobookFileStore } from "../services/LocalAudiobookFileStore";
 import { AudiobookPlayer } from "../audiobooks/AudiobookPlayer";
 import { PersonalDriveLibraryService } from "../services/PersonalDriveLibraryService";
+import { accountNamespace, AccountDeletionNative, cleanAccountBrowserData, PENDING_DELETION_KEY } from "../services/AccountDeletion";
+import { ACCOUNT_DELETION_COPY } from "../i18n/AccountDeletionCopy";
+import { AudiobookAccess } from "../audiobooks/AudiobookAccess";
+import { bindPremiumBadge } from "../components/PremiumBadge";
+import { AudiobookCovers } from "../audiobooks/AudiobookCovers";
+import { PersonalDriveCoverResolver, driveCoverThumbnail } from "../services/PersonalDriveCoverResolver";
+import { accountDeletionPanel } from "../views/AccountDeletionPanel";
 
 export class App {
   /** Android is intentionally a serverless personal-library mode. */
   private readonly personalAndroid = Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android";
   private readonly state = new AppState();
-  private readonly storage = new StorageService();
+  private storage = new StorageService();
   private database = new IndexedDbService();
   private books = new BookRepository(this.database);
   private genres = new GenreRepository(this.database);
@@ -113,9 +134,9 @@ export class App {
   private collections = new CollectionRepository(this.database);
   private limaDocuments=new LimaDocumentRepository(this.database);
   private preferences = new UserLibraryPreferencesRepository(this.database);
-  private readonly audiobookFiles = new LocalAudiobookFileStore(new AudiobookFileRepository(this.database), "personal");
-  private readonly audiobookProgress = new AudiobookProgressRepository(this.database);
-  private readonly audiobookPlayer = new AudiobookPlayer(new GoogleDriveLibraryService(), this.audiobookFiles, this.audiobookProgress);
+  private audiobookFiles = new LocalAudiobookFileStore(new AudiobookFileRepository(this.database), "personal");
+  private audiobookProgress = new AudiobookProgressRepository(this.database);
+  private audiobookPlayer = this.withAudiobookRule(new AudiobookPlayer(new GoogleDriveLibraryService(), this.audiobookFiles, this.audiobookProgress));
   private readonly metadataExtractor = new BookMetadataExtractor();
   private readonly covers = new CoverService();
   private readonly driveConfig: GoogleDriveConfig = { clientId: import.meta.env.VITE_GOOGLE_CLIENT_ID ?? "",
@@ -136,6 +157,9 @@ export class App {
   private readonly router: Router;
   private readonly premium = new PremiumManager();
   private readonly ads = new AdsController(this.premium);
+  /** Estúdio Lumeo (HQ and book editors): one per account, in the account's namespace, never in the library's own data (docs/STUDIO.md). */
+  private studioOfAccount: { owner: string; studio: LumeoStudio } | null = null;
+  private readonly shareInvite = new ShareInvite(new ShareInvitePolicy(), () => ShareLumeo.share(), due => this.shareableContent(due));
   private headerView: HeaderView | null = null;
   private readonly connectivity = new ConnectivityManager();
   private readonly pwaInstall = new PwaInstallManager();
@@ -144,6 +168,12 @@ export class App {
     this.router = new Router(outlet);
     // Free plan with ads, Premium without (verified by the server; see functions/).
     this.router.onChange(route => this.ads.routeChanged(route));
+    // After a finished book or comic, once the reader is closed: "recommend Lumeo" (rare, optional).
+    this.shareInvite.start();
+    this.router.onChange(route => this.shareInvite.routeChanged(route));
+    // Whatever opened the reader (library, home, a reminder), the library's comic preparation steps aside
+    // at once: one heavy pipeline at a time, and the comic being read comes first.
+    this.router.onChange(route => { if (route === "reader") this.comicPreparation?.pause(); });
     this.router.setGuard((route) => this.guardRoute(route));
     this.registerRoutes();
     this.state.subscribe(() => this.renderHeader());
@@ -158,25 +188,52 @@ export class App {
 
   /** `beforeSignIn`: clears whatever covers the screen (the launch splash) before the sign-in screen. */
   public async start(beforeSignIn: () => Promise<void> = async () => undefined): Promise<void> {
+    // <html data-premium>: the gold PREMIUM marks follow the state the server validated (see PremiumBadge).
+    bindPremiumBadge(this.premium);
     await I18nManager.shared.initialize();
+    if (FirebaseAccount.required) {
+      const current = await FirebaseAccount.current();
+      const pending = Object.keys(localStorage).find(key => key.startsWith(PENDING_DELETION_KEY));
+      const ownPending = current.user ? `${PENDING_DELETION_KEY}${await accountNamespace(current.user.uid)}` : pending;
+      if (ownPending && localStorage.getItem(ownPending)) { await beforeSignIn(); await this.resumeAccountCleanup(ownPending); return; }
+    }
     await this.restoreTheme();
     // First use: the language is chosen before anything else, and asked only this once.
     if (!(await I18nManager.shared.hasStoredLocale())) await this.chooseLanguage(beforeSignIn);
     this.pwaInstall.bind();
     // On Android the library opens with a Lumeo account (Firebase, signed in with Google).
-    // The account owns the library that is already here: its id stays "personal", so books,
-    // files and progress are found exactly where they were.
+    // UID-isolated storage. Never assign the old shared "personal" library to an arbitrary login.
     const account = FirebaseAccount.required ? await this.signedInAccount(beforeSignIn) : null;
     // The personal edition never contacts Supabase, a catalogue, licences or a BFF.
-    this.state.currentUser = { id: "personal", email: account?.email ?? "local@lumeo",
+    const namespace = account ? await accountNamespace(account.uid) : "personal";
+    if (account && !PlayReviewAccess.active) {
+      const native = await FirebaseAccount.current();
+      if (native.deletionPending) { const key = PENDING_DELETION_KEY + namespace; localStorage.setItem(key, JSON.stringify({ namespace, requestId: "" })); await beforeSignIn(); await this.resumeAccountCleanup(key); return; }
+      // Web requests block normal use, but never authorize silent erasure on another device.
+      const remote = await AccountDeletionNative.deletionStatus().catch(() => null);
+      if (remote && remote.status !== "none") {
+        await beforeSignIn(); this.headerRoot.replaceChildren(); this.footerRoot.replaceChildren();
+        this.outlet.replaceChildren(accountDeletionPanel(async requestId => {
+          localStorage.setItem(PENDING_DELETION_KEY + namespace, JSON.stringify({ namespace, requestId }));
+          window.location.replace("/settings");
+        }));
+        return;
+      }
+    }
+    // The account's identity stays `namespace`; only where its library lives can be the older one.
+    const library = account && !PlayReviewAccess.active ? await libraryNamespace(namespace) : namespace;
+    this.state.currentUser = { id: library, email: account?.email ?? "local@lumeo",
       displayName: account?.displayName ?? undefined, avatarUrl: account?.photoUrl ?? undefined };
+    if (account && library !== LEGACY_NAMESPACE) { this.storage = new StorageService(library); await this.restoreTheme(); }
     this.state.deviceStatus = "authorized"; this.state.licenseStatus = "active";
-    this.configureLocalLibrary("personal"); await this.hydrateLibrary(false);
+    this.configureLocalLibrary(library); await this.hydrateLibrary(false);
     // Drive downloads from before shelves followed folders go to their folder's shelf (local only).
     await this.organizeDriveShelves().catch(error => console.warn(JSON.stringify({ event: "DRIVE_SHELVES_ORGANIZE_FAILED", reason: error instanceof Error ? error.message : "unknown" })));
+    // Lumeo catalog books downloaded under their file name (bk_<hash>) take the catalog's title, before the shelves are drawn.
+    await this.retitleDriveCatalogBooks().catch(error => console.warn(JSON.stringify({ event: "DRIVE_CATALOG_TITLES_FAILED", reason: error instanceof Error ? error.message : "unknown" })));
     this.state.authStatus = "LOCAL_LIBRARY_READY"; this.state.onboardingCompleted = true; this.state.notify();
     this.router.start("library");
-    void this.premium.start().then(() => this.ads.start()).then(() => this.ads.routeChanged(this.router.currentRoute))
+    void this.premium.start().then(() => this.ads.start()).then(() => { this.ads.routeChanged(this.router.currentRoute); return this.startRewardRules(); })
       .catch(error => console.warn(JSON.stringify({ event: "PREMIUM_START_FAILED", reason: error instanceof Error ? error.message : "unknown" })));
     this.comicPreparation = new ComicPreparationQueue(() => this.books.getAll(), id => this.localFileStore().get(id), () => this.router.currentRoute === "reader");
     void this.comicPreparation.start();
@@ -190,6 +247,7 @@ export class App {
   /** The signed-in account, or the sign-in screen until there is one. */
   private async signedInAccount(beforeSignIn: () => Promise<void>): Promise<FirebaseAccountUser> {
     const state = await FirebaseAccount.current().catch(() => ({ configured: false } as { configured: boolean; user?: FirebaseAccountUser }));
+    if (!state.user && PlayReviewAccess.active) return PlayReviewAccess.resume();
     if (state.user) return state.user;
     await beforeSignIn();
     return new Promise(resolve => {
@@ -206,18 +264,23 @@ export class App {
     ));
     this.router.register("onboarding", () => new OnboardingView(this.state, this.userName(), () => void this.finishOnboarding()));
     this.router.register("home", () => new HomeView(this.state, this.userName(),
-      () => this.router.navigate("library"), () => this.router.navigate("import"), () => this.router.navigate("audiobooks")));
+      () => this.router.navigate("library"), () => this.router.navigate("import"), () => this.router.navigate("audiobooks"),
+      { open: () => this.router.navigate("studio"), create: kind => void this.studio().create(kind).then(id => this.router.navigate("studio", { project: id })) }));
+    this.router.register("studio", (params) => new StudioView(this.studio(), params.get("project"),
+      { home: () => this.router.navigate("home"), open: id => this.router.navigate("studio", id ? { project: id } : {}) }));
     this.router.register("audiobooks", () => new AudiobooksView({
-      sources: new GoogleDriveLibraryRepository(new ExternalLibraryStorage(this.database), "personal"), service: new PersonalDriveLibraryService(new GoogleDriveLibraryService()), player: this.audiobookPlayer,
-      onAdd: () => this.router.navigate("explore", { addLink: "1" }),
+      sources: new GoogleDriveLibraryRepository(new ExternalLibraryStorage(this.database), this.state.currentUser?.id ?? "personal"), service: new PersonalDriveLibraryService(new GoogleDriveLibraryService()), player: this.audiobookPlayer,
+      onAdd: () => this.router.navigate("explore", { addLink: "1" }), progress: this.audiobookProgress, covers: this.audioCovers(),
     }, () => this.router.navigate("home")));
     this.router.register("library", () => new LibraryView(this.state,
-      (genreId) => this.router.navigate("genre", { id: genreId }), (bookId) => this.openLibraryBook(bookId), (bookId) => void this.deleteBook(bookId, false),
+      (genreId) => this.router.navigate("genre", { id: genreId }), (bookId) => this.openLibraryBook(bookId),
+      // Deleted from its own shelf: the shelf is drawn again without it (the library does not watch the state).
+      (bookId) => void this.deleteBook(bookId, false).then(() => this.router.refresh()),
       (genreId, name) => this.renameGenre(genreId, name)));
     this.router.register("explore", (params) => {
       if (this.personalAndroid) {
         const drive = new GoogleDriveLibraryService();
-        return new PersonalDriveLibraryView(this.state, new GoogleDriveLibraryRepository(new ExternalLibraryStorage(this.database), "personal"), drive,
+        return new PersonalDriveLibraryView(this.state, new GoogleDriveLibraryRepository(new ExternalLibraryStorage(this.database), this.state.currentUser?.id ?? "personal"), drive,
           new PersonalDriveImporter(drive, this.imports, this.books, this.genres, this.covers),
           // The shelf stays on screen: its details page turns into Abrir, its round button opens the reader.
           book => void this.addBook(book, false), id => this.openLibraryBook(id), async () => { this.state.library.replaceGenres(await this.genres.getAll()); this.state.notify(); }, params.get("addLink") === "1",
@@ -238,7 +301,7 @@ export class App {
       () => this.router.navigate("library"), (bookId) => this.openLibraryBook(bookId)));
     this.router.register("import", () => {
       return new BookImportView(this.state, this.imports, this.genres, this.collections, this.covers, this.metadataExtractor,
-        (book) => void this.addBook(book), () => this.router.navigate("library"), (bookId) => this.deleteBook(bookId, false));
+        (book) => void this.addBook(book), () => this.router.navigate("library"), (bookId) => this.deleteBook(bookId, false), undefined, { onAdded: () => this.router.navigate("audiobooks") });
     });
     this.router.register("book", (params) => this.detailsView(params.get("id") ?? ""));
     this.router.register("edit-book", (params) => new BookEditView(this.state, this.findBook(params.get("id")), this.genres, this.covers,
@@ -278,10 +341,18 @@ export class App {
         added: (book) => this.addComicToLibrary(book),
         open: (bookId) => this.openLibraryBook(bookId) },
       () => this.router.navigate("collection-genre", { id: params.get("id") ?? "" })));
-    this.router.register("premium", () => new PremiumView(this.premium, () => this.router.navigate("library")));
+    this.router.register("premium", () => new PremiumView(this.premium, () => this.router.navigate("library"), () => this.ads.requiresRewards,
+      { available: () => this.ads.privacyOptionsAvailable(), open: () => this.ads.openPrivacyOptions() }));
     this.router.register("settings", () => new SettingsView(this.state, (theme) => void this.changeTheme(theme),new StoragePersistenceService(),new DesktopLibraryFolderService(this.database),
       !this.personalAndroid && this.state.currentUser ? { connections: new OneDriveConnections(new ExternalLibraryStorage(this.database), this.state.currentUser.id),
-        open: source => this.router.navigate("import", { source }) } : undefined, this.pwaInstall));
+        open: source => this.router.navigate("import", { source }) } : undefined, this.pwaInstall, FirebaseAccount.required && !PlayReviewAccess.active ? async requestId => {
+          const current = await FirebaseAccount.current();
+          if (!current.user) throw new Error("SIGN_IN_REQUIRED");
+          const namespace = await accountNamespace(current.user.uid);
+          localStorage.setItem(PENDING_DELETION_KEY + namespace, JSON.stringify({ namespace, requestId }));
+          // Reload before erasure: no reader/import/cover worker may recreate local data.
+          window.location.replace("/settings");
+        } : undefined));
   }
 
   private detailsView(id: string): BookDetailsView {
@@ -381,7 +452,14 @@ export class App {
     this.preferences = new UserLibraryPreferencesRepository(this.database);
     this.imports = this.createImportManager();
     this.libraryService = this.createLibraryService();
-    this.readerSettings = new ReaderSettingsManager(this.storage);
+    // The older library keeps its audiobook progress where it always was, in the first database.
+    if (userId !== LEGACY_NAMESPACE) {
+      this.audiobookPlayer.dispose();
+      this.audiobookFiles = new LocalAudiobookFileStore(new AudiobookFileRepository(this.database), userId);
+      this.audiobookProgress = new AudiobookProgressRepository(this.database);
+      this.audiobookPlayer = this.withAudiobookRule(new AudiobookPlayer(new GoogleDriveLibraryService(), this.audiobookFiles, this.audiobookProgress));
+    }
+    this.readerSettings = new ReaderSettingsManager(this.personalAndroid && userId !== LEGACY_NAMESPACE ? new StorageService(userId) : this.storage);
     this.readerManager = new ReaderManager(this.books, this.localFileStore(),
       new ReadingProgressService(this.progress, this.books), this.readerSettings,this.limaDocuments);
   }
@@ -425,7 +503,7 @@ export class App {
     if (!this.auth.isLocalLibraryMode) void this.persistRemoteBook(book).catch(() => undefined);
     void new StoragePersistenceService().requestAfterImport();
     if (showDetails) this.router.navigate("book", { id: book.id });
-    this.showToast("Livro adicionado à biblioteca.");
+    this.showToast(I18nManager.shared.t("ui.toast.bookAdded"));
   }
 
   private async prepareCatalogDownload(catalogBook: CatalogBookData, link: CatalogDownloadLink): Promise<void> {
@@ -496,7 +574,7 @@ export class App {
     await this.libraryService.saveBook(book);
     this.state.library.replaceBooks(this.state.books.map((item) => item.id === book.id ? book : item));
     if (!this.auth.isLocalLibraryMode) void this.persistRemoteBook(book).catch(() => undefined);
-    this.state.notify(); this.router.navigate("book", { id: book.id }); this.showToast("Livro atualizado.");
+    this.state.notify(); this.router.navigate("book", { id: book.id }); this.showToast(I18nManager.shared.t("ui.toast.bookUpdated"));
   }
 
   /** A shelf under a new name. Its id - and so its books and its Drive folder link - stay. */
@@ -516,7 +594,7 @@ export class App {
   /** Each downloaded Drive file on its folder's shelf (see DriveShelves): only books still on
    *  the shelf older versions gave the whole link move; files and reading positions stay. */
   private async organizeDriveShelves(): Promise<void> {
-    const drive = new GoogleDriveLibraryRepository(new ExternalLibraryStorage(this.database), "personal");
+    const drive = new GoogleDriveLibraryRepository(new ExternalLibraryStorage(this.database), this.state.currentUser?.id ?? "personal");
     const moves = pendingDriveShelfMoves(this.state.books, this.state.genres, await drive.all(), await drive.entries());
     if (!moves.length) return;
     const moved = new Map<string, Book>();
@@ -528,6 +606,17 @@ export class App {
     this.state.library.replaceGenres(await this.genres.getAll());
     this.state.library.replaceBooks(this.state.books.map(item => moved.get(item.id) ?? item));
     console.info(JSON.stringify({ event: "DRIVE_SHELVES_ORGANIZED", books: moved.size }));
+  }
+
+  /** Only the title changes (see DriveCatalogTitles); id, file, cover and progress stay. */
+  private async retitleDriveCatalogBooks(): Promise<void> {
+    const drive = new GoogleDriveLibraryRepository(new ExternalLibraryStorage(this.database), this.state.currentUser?.id ?? "personal");
+    const retitled = retitledCatalogBooks(this.state.books, await drive.entries());
+    if (!retitled.length) return;
+    for (const book of retitled) await this.books.save(book);
+    const byId = new Map(retitled.map(book => [book.id, book]));
+    this.state.library.replaceBooks(this.state.books.map(item => byId.get(item.id) ?? item));
+    console.info(JSON.stringify({ event: "DRIVE_CATALOG_TITLES", books: retitled.length }));
   }
 
   private syncBook(book: Book): void {
@@ -542,13 +631,58 @@ export class App {
     const book = this.findBook(id);
     await this.libraryService.deleteBook(id);
     void this.persistRemoteDelete(book?.catalogBookId ?? id).catch(() => undefined);
-    this.state.library.removeBook(id); this.state.notify(); if(navigate)this.router.navigate("library"); this.showToast("Livro e arquivo removidos.");
+    this.state.library.removeBook(id); this.state.notify(); if(navigate)this.router.navigate("library"); this.showToast(I18nManager.shared.t("ui.toast.bookDeleted"));
   }
-  private async locateBookFile(id:string):Promise<void>{const book=this.findBook(id);if(!book)return;const input=document.createElement("input");input.type="file";input.accept=book.fileType==="pdf"?"application/pdf,.pdf":"application/epub+zip,.epub";input.addEventListener("change",async()=>{const file=input.files?.[0];if(!file)return;try{const imported=await new LocalFileImporter().import(file);if(imported.fileType!==book.fileType)throw new Error("Selecione o mesmo formato do livro.");await this.localFileStore().save(book.id,file);await new LimaConversionManager(this.limaDocuments,this.books).convert(book,file);book.availability=book.conversionStatus==="failed"?"INVALID_FILE":"AVAILABLE";await this.books.save(book);this.syncBook(book);this.router.navigate("book",{id});this.showToast("Arquivo local restaurado.");}catch(error){this.showToast(error instanceof Error?error.message:"Não foi possível localizar o arquivo.");}});input.click();}
+  private async locateBookFile(id:string):Promise<void>{const book=this.findBook(id);if(!book)return;const input=document.createElement("input");input.type="file";input.accept=book.fileType==="pdf"?"application/pdf,.pdf":"application/epub+zip,.epub";input.addEventListener("change",async()=>{const file=input.files?.[0];if(!file)return;try{const imported=await new LocalFileImporter().import(file);if(imported.fileType!==book.fileType)throw new Error("Selecione o mesmo formato do livro.");await this.localFileStore().save(book.id,file);await new LimaConversionManager(this.limaDocuments,this.books).convert(book,file);book.availability=book.conversionStatus==="failed"?"INVALID_FILE":"AVAILABLE";await this.books.save(book);this.syncBook(book);this.router.navigate("book",{id});this.showToast(I18nManager.shared.t("ui.toast.fileRestored"));}catch(error){this.showToast(error instanceof Error?error.message:"Não foi possível localizar o arquivo.");}});input.click();}
 
+  private audiobookCovers: AudiobookCovers | null = null;
+  /** Audiobook pictures: read by Drive file id through the covers resolver and kept in the covers cache. Never asks
+   *  the person to sign in for a picture: without access, the Lumeo default stays. */
+  private audioCovers(): AudiobookCovers {
+    if (this.audiobookCovers) return this.audiobookCovers;
+    const drive = new GoogleDriveLibraryService(), cache = new ComicCoverCacheRepository(this.database);
+    const resolver = new PersonalDriveCoverResolver({ drive, cache, localFile: async () => null, firstPage: async () => null, thumbnail: blob => driveCoverThumbnail(blob), authorize: async () => { await drive.prepare(); } });
+    const entry = (fileId: string, extra: Partial<GoogleDriveLibraryEntry>): GoogleDriveLibraryEntry => ({ sourceId: "audiobooks", fileId, name: "cover.jpg", mimeType: "image/jpeg", genre: "", thumbnailUrl: "", ...extra });
+    this.audiobookCovers = new AudiobookCovers({
+      image: id => resolver.resolve(entry(id, { coverDriveFileId: id })),
+      own: chapter => resolver.resolve(entry(chapter.fileId, { name: chapter.name, mimeType: chapter.mimeType, thumbnailLink: chapter.thumbnailUrl, resourceKey: chapter.resourceKey, modifiedTime: chapter.modifiedTime })),
+      cache,
+    });
+    return this.audiobookCovers;
+  }
+
+  /** The Lumeo account signed in now (Firebase uid), or null. */
+  private signedInUid(): Promise<string | null> { return FirebaseAccount.current().then(value => value.user?.uid ?? null, () => null); }
+
+  /** The free plan's audiobook rule on the player, per chapter (see AudiobookAccess): asked only at the
+   *  transition to a chapter not released yet. Without a build that asks for videos, RewardGate lets
+   *  everything through. */
+  private withAudiobookRule(player: AudiobookPlayer): AudiobookPlayer {
+    player.access = new AudiobookAccess({
+      account: () => this.signedInUid(),
+      heardBefore: async ids => { for (const id of ids) if (((await this.audiobookProgress.get(id).catch(() => null))?.positionSeconds ?? 0) > 0) return true; return false; },
+    });
+    return player;
+  }
+
+  /** Only a build with ads asks for videos; the others have no way to earn one, so nothing is gated. */
+  private async startRewardRules(): Promise<void> {
+    if (this.premium.premium || !this.ads.requiresRewards) return;
+    // A test APK previews the rules on the phone with Google's test video; a store build asks the server.
+    const preview = this.ads.previewsRewards ? new PreviewRewardServer() : null;
+    const videos = preview ? { ensureReady: this.ads.videos.ensureReady, show: async (ticket: string, userTag: string) => { const result = await this.ads.videos.show(ticket, userTag); if (result.earned) preview.markEarned(ticket); return result; } } : this.ads.videos;
+    RewardGate.current = new RewardGate(true, this.premium, preview ?? nativeRewardServer, videos,
+      new DialogRewardPrompts(() => this.router.navigate("premium"), () => this.router.navigate("import")), undefined, undefined, undefined,
+      // An offline grant belongs to the account it was given to.
+      { account: () => this.signedInUid() });
+    await RewardGate.current.flush();
+  }
+
+  /** A collection may join several Drive folders: the comic's own path says where it really is
+   *  (comicDetailsTrail), never the collection's breadcrumb. */
   private openComicDetails(collectionId: string, entry: DriveFolderEntry, listing: DriveFolderListing): void {
-    this.router.navigate("comic", { id: collectionId, file: entry.id, folder: listing.folderId,
-      path: listing.breadcrumb.map(step => step.id).join(",") });
+    const { folder, path } = comicDetailsTrail(entry.collectionPath, listing);
+    this.router.navigate("comic", { id: collectionId, file: entry.id, folder, path: path.join(",") });
   }
 
   private collectionImporter(): CollectionImportService {
@@ -575,7 +709,19 @@ export class App {
     this.state.library.addBook(book); this.state.notify();
     if (!this.auth.isLocalLibraryMode) void this.persistRemoteBook(book).catch(() => undefined);
     void new StoragePersistenceService().requestAfterImport();
-    this.showToast("HQ adicionada à biblioteca.");
+    this.showToast(I18nManager.shared.t("ui.toast.comicAdded"));
+  }
+
+  /** What the finished work can be shared as, from this device's own records (ShareContentResolver). */
+  private async shareableContent(due: ShareInviteDue): Promise<ShareableContent | null> {
+    const drive = new GoogleDriveLibraryRepository(new ExternalLibraryStorage(this.database), this.state.currentUser?.id ?? "personal");
+    const resolver = new ShareContentResolver({
+      driveSources: () => drive.all(), driveEntries: id => drive.entries(id),
+      shelfName: genreId => this.state.genres.find(genre => genre.id === genreId)?.name,
+    });
+    if (due.kind === "audiobook") return resolver.audiobook(due.audiobook.id, due.audiobook.title, due.audiobook.chapters, due.audiobook.cover);
+    const book = this.findBook(due.bookId ?? null);
+    return book ? resolver.book(book) : null;
   }
 
   private findBook(id: string | null): Book | null { return id ? this.state.library.findBookById(id) ?? null : null; }
@@ -590,6 +736,13 @@ export class App {
     }
     this.comicPreparation?.pause();
     this.router.navigate("reader", { id });
+  }
+
+  /** The signed-in account's Studio (created again when the account changes). */
+  private studio(): LumeoStudio {
+    const owner = this.state.currentUser?.id ?? LEGACY_NAMESPACE;
+    if (this.studioOfAccount?.owner !== owner) this.studioOfAccount = { owner, studio: new LumeoStudio(owner) };
+    return this.studioOfAccount.studio;
   }
 
   private guardRoute(route: RouteName): RouteName {
@@ -653,10 +806,41 @@ export class App {
   private async logout(): Promise<void> {
     // Android: leaving the account keeps every book and file on the device; the app starts
     // again at the sign-in screen.
-    if (FirebaseAccount.required) { await FirebaseAccount.signOut().catch(() => undefined); window.location.replace("/library"); return; }
+    if (PlayReviewAccess.active) { await PlayReviewAccess.end(); window.location.replace("/library"); return; }
+    if (FirebaseAccount.required) {
+      // Firebase, Google's account picker and the audiobook player end natively; then the app
+      // closes, so the next opening asks for a new sign-in. If it cannot close, it reloads there.
+      await FirebaseAccount.signOut().catch(error => console.warn(JSON.stringify({ event: "SIGN_OUT_FAILED", reason: error instanceof Error ? error.message : "unknown" })));
+      this.state.currentUser = null; this.state.authStatus = "unauthenticated";
+      await FirebaseAccount.closeApp().catch(() => undefined);
+      window.location.replace("/library"); return;
+    }
     // Sign-out invalidates only the remote session. OPFS, IndexedDB and the
     // per-user library database are intentionally retained for offline use.
     await this.auth.logout(); this.state.library.replaceBooks([]); this.state.library.replaceGenres([]); this.state.onboardingCompleted = false; this.state.notify(); this.router.navigate("login");
+  }
+
+  private async resumeAccountCleanup(pendingKey: string): Promise<void> {
+    const copy = ACCOUNT_DELETION_COPY[I18nManager.shared.locale];
+    this.headerRoot.replaceChildren(); this.footerRoot.replaceChildren();
+    const panel = document.createElement("section"); panel.className = "page-shell settings-card";
+    const title = document.createElement("h1"); title.textContent = copy.title;
+    const message = document.createElement("p"); message.setAttribute("role", "status"); message.textContent = copy.pending;
+    panel.append(title, message); this.outlet.replaceChildren(panel);
+    try {
+      const pending = JSON.parse(localStorage.getItem(pendingKey) ?? "null") as { namespace: string; requestId: string } | null;
+      const current = await FirebaseAccount.current();
+      if (!pending || current.user && await accountNamespace(current.user.uid) !== pending.namespace) throw new Error("ACCOUNT_CHANGED");
+      const native = await AccountDeletionNative.cleanupAccountData({ namespace: pending.namespace });
+      if (native.namespace !== pending.namespace) throw new Error("ACCOUNT_CHANGED");
+      await cleanAccountBrowserData(pending.namespace);
+      message.textContent = `${copy.cleaned} ${copy.pending}${native.requestId}`;
+      localStorage.removeItem(pendingKey);
+      const close = document.createElement("button"); close.textContent = copy.close; close.className = "button button--primary";
+      close.addEventListener("click", () => void FirebaseAccount.signOut().then(() => window.location.replace("/library")));
+      panel.append(close);
+    } catch { message.textContent = copy.cleanupFailed; }
+    const support = document.createElement("a"); support.href = "mailto:delima20k@gmail.com"; support.textContent = "delima20k@gmail.com"; panel.append(support);
   }
   private persistRemoteBook(book: Book): Promise<void> {
     const userId = this.state.currentUser?.id; if (!userId || this.auth.isLocalLibraryMode) return Promise.resolve();

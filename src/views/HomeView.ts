@@ -1,9 +1,12 @@
 import type { AppState } from "../core/AppState";
+import type { StudioProjectKind } from "../studio/domain/StudioProject";
 import { BaseView } from "./BaseView";
 
 export class HomeView extends BaseView {
   public constructor(private readonly state: AppState, private readonly userName: string,
-    private readonly onOpenLibrary: () => void, private readonly onAddBook: () => void, private readonly onOpenAudiobooks?: () => void) { super(); }
+    private readonly onOpenLibrary: () => void, private readonly onAddBook: () => void, private readonly onOpenAudiobooks?: () => void,
+    /** Estúdio Lumeo: a new comic or book, or the Studio itself (the card's heading). */
+    private readonly studio?: { open(): void; create(kind: StudioProjectKind): void }) { super(); }
   public render(): HTMLElement {
     const section = this.createElement("section", "home-view"); const copy = this.createElement("div", "home-copy");
     const saved=this.t("ui.home.booksSaved",{count:this.state.books.length}).split("|")[this.state.books.length===1?0:1]??"";
@@ -22,6 +25,20 @@ export class HomeView extends BaseView {
       const audiobooks = this.createElement("button", "link-button home-actions__audiobooks", `🎧 ${this.t("ui.home.audiobooks")}`);
       audiobooks.type = "button"; audiobooks.addEventListener("click", this.onOpenAudiobooks); actions.append(audiobooks);
     }
-    section.append(copy, stage, actions); return section;
+    section.append(copy, stage, actions);
+    if (this.studio) section.append(this.studioCard(this.studio));
+    return section;
+  }
+
+  /** The way into the Studio, below the library: its name, one line, and the two editors. */
+  private studioCard(studio: { open(): void; create(kind: StudioProjectKind): void }): HTMLElement {
+    const card = this.createElement("section", "home-studio"); card.setAttribute("aria-labelledby", "home-studio-title");
+    const heading = this.createElement("button", "home-studio__heading"); heading.type = "button"; heading.id = "home-studio-title";
+    heading.append(this.createElement("span", "eyebrow", this.t("studio.home.eyebrow")), this.createElement("strong", "home-studio__title", this.t("studio.home.title")));
+    heading.addEventListener("click", () => studio.open());
+    const buttons = this.createElement("div", "home-studio__actions");
+    const comic = this.createElement("button", "button button--secondary", `💬 ${this.t("studio.home.createComic")}`); comic.type = "button"; comic.addEventListener("click", () => studio.create("comic"));
+    const book = this.createElement("button", "button button--secondary", `✒ ${this.t("studio.home.createBook")}`); book.type = "button"; book.addEventListener("click", () => studio.create("book"));
+    buttons.append(comic, book); card.append(heading, buttons); return card;
   }
 }

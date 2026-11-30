@@ -15,8 +15,13 @@
     <meta name="apple-mobile-web-app-title" content="Lumeo" />
     <link rel="manifest" href="/manifest.json" />
     <title>Lumeo</title>
+    <!-- Before the app: a WebView too old to run it gets instructions instead of a blank screen. -->
+    <script src="/compat/webview-check.js"></script>
+    <!-- Android: the dark launch presentation is dark from the first frame, before the app's styles. -->
+    <style>.native-launch-splash[data-static] { position: fixed; inset: 0; z-index: 2147483647; display: grid; align-content: center; justify-items: center; gap: 1.25rem; background: #0c0b12; color: #f8e8cc; }</style>
   </head>
   <body>
+    <script src="/compat/launch-splash.js"></script>
     <header id="app-header"></header>
     <main id="app"></main>
     <footer id="app-footer"></footer>

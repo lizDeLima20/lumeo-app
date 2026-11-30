@@ -1,4 +1,5 @@
 import { strFromU8, unzipSync } from "fflate";
+import { LocalFileImporter } from "../importers/LocalFileImporter";
 import { ComicArchiveSource } from "../reader/comic/ComicArchiveSource";
 import type { BookFileType } from "../models/Book";
 import { I18nManager } from "../i18n/I18nManager";
@@ -19,6 +20,9 @@ export class CoverService {
     try {
       if (fileType === "pdf") return await this.fromBlob(await (await import("./PdfCoverExtractor")).PdfCoverExtractor.extract(file));
       if (fileType === "epub") return await this.fromEpub(file);
+      // Checked moments ago by the importer, which kept its first page: no second copy of the archive.
+      const checked = LocalFileImporter.firstPage(file);
+      if (checked) { try { return await this.fromBlob(checked); } catch { /* opened below */ } }
       const archive = new ComicArchiveSource(fileType);
       try {
         await archive.open(file);

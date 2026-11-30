@@ -156,11 +156,13 @@ it("mobileCompatibleDownloadRetriesNetworkFailureAndNeverUsesChromeExtension", a
   const service = new GoogleDriveLibraryService("test", async () => {
     calls++;
     if (calls === 1) throw new TypeError("network temporarily unavailable");
-    return new Response("epub-data");
+    // An EPUB is a ZIP: it starts with "PK\x03\x04", which the download now checks before saving.
+    return new Response("PK\u0003\u0004data");
   });
   Object.assign(service, { token: "test-only", expires: Date.now() + 10_000 });
-  const result = await service.download({ id: "book", name: "book.epub", mimeType: "application/epub+zip", size: "9" }, new AbortController().signal, () => undefined);
-  assert.equal(await result.text(), "epub-data"); assert.equal(calls, 2);
+  GoogleDriveLibraryService.RETRY_DELAYS_MS = [1, 1, 1, 1];
+  const result = await service.download({ id: "book", name: "book.epub", mimeType: "application/epub+zip", size: "8" }, new AbortController().signal, () => undefined);
+  assert.equal(await result.text(), "PK\u0003\u0004data"); assert.equal(calls, 2);
   const source = await readFile("src/external/GoogleDriveLibraryService.ts", "utf8");
   for (const forbidden of ["chrome.runtime", "chrome.downloads", "localhost:8765", "localhost:8766", "window.open", "location.href", "AbortSignal.any", "AbortSignal.timeout"]) assert.equal(source.includes(forbidden), false);
 });
@@ -171,9 +173,9 @@ it("downloadMapsPermanentHttpFailuresAndPreventsDoubleClick", async () => {
   const input = { id: "protected", name: "book.epub", mimeType: "application/epub+zip", size: "2" };
   await assert.rejects(service.download(input, new AbortController().signal, () => undefined), (error: unknown) => error instanceof BookDownloadError && error.code === "DOWNLOAD_HTTP_403" && error.status === 403 && !error.retryable);
   let release!: () => void;
-  const pendingService = new GoogleDriveLibraryService("test", async () => { await new Promise<void>(resolve => { release = resolve; }); return new Response("ok"); });
+  const pendingService = new GoogleDriveLibraryService("test", async () => { await new Promise<void>(resolve => { release = resolve; }); return new Response("PK\u0003\u0004"); });
   Object.assign(pendingService, { token: "test-only", expires: Date.now() + 10_000 });
-  const pending = pendingService.download({ ...input, id: "same", size: "2" }, new AbortController().signal, () => undefined);
+  const pending = pendingService.download({ ...input, id: "same", size: "4" }, new AbortController().signal, () => undefined);
   await assert.rejects(pendingService.download({ ...input, id: "same", size: "2" }, new AbortController().signal, () => undefined), (error: unknown) => error instanceof BookDownloadError && error.code === "DOWNLOAD_ALREADY_RUNNING");
   release(); await pending;
 });

@@ -225,8 +225,12 @@ describe("comic block interaction", () => {
 describe("OCR é empacotado no build, nunca baixado em runtime", () => {
   it("ocrAssetsAreProvisionedBeforeEveryBuild", () => {
     const scripts = JSON.parse(repoFile("package.json")).scripts as Record<string, string>;
-    assert.match(scripts.build!, /^npm run ocr:assets && /);
-    assert.match(scripts["build:android"]!, /^npm run ocr:assets && /);
+    // Before the app is bundled (other preparation, such as the privacy page, may come first).
+    for (const name of ["build", "build:android"]) {
+      const steps = scripts[name]!.split(" && ");
+      assert.ok(steps.includes("npm run ocr:assets"), `${name} provisions OCR`);
+      assert.ok(steps.indexOf("npm run ocr:assets") < steps.findIndex(step => step.startsWith("vite build")), `${name} provisions OCR before bundling`);
+    }
     // Vercel runs the same script, so the deployed artefact carries them too.
     assert.equal(JSON.parse(repoFile("vercel.json")).buildCommand, "npm run build");
   });

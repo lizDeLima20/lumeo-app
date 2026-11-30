@@ -3,6 +3,7 @@ import type { ComicVisualContainer } from "./ComicContainerDetector";
 import type { ComicPageAsset, ComicTextRegion, ComicTypography, ComicVisualElement } from "./ComicInteractionTypes";
 import type { ComicTextPrompt } from "./ComicRegionOcr";
 import { maskArea, readMaskShape, simplifyContour, traceMaskContour, type ComicMask } from "./ComicShapeMask";
+import { COMIC_HEADER_BYTES, comicImageDimensions } from "../ComicImageDimensions";
 
 interface NativePrompt { id: string; box: [number, number, number, number] }
 interface NativeRegion {
@@ -16,6 +17,8 @@ interface NativeResult {
   encoderMs: number; totalMs: number; peakEstimateBytes: number;
   javaHeapUsedBytes: number; nativeHeapAllocatedBytes: number; regions: NativeRegion[];
   detectorMs?: number; detected?: number; split?: number;
+  /** No balloon with lettering on the page: MobileSAM did not need to run (same, empty, answer). */
+  encoderSkipped?: boolean;
 }
 interface ComicSegmentationPlugin extends Plugin {
   segment(options: { imageBase64: string; prompts: NativePrompt[]; pageIndex: number; sourceWidth: number; sourceHeight: number }): Promise<NativeResult>;
@@ -132,8 +135,9 @@ function buildRegions(response: NativeResult, items: readonly RegionItem[], page
 export async function segmentComicBalloonsWithMobileSam(asset: ComicPageAsset, prompts: readonly ComicTextPrompt[],
   pageIndex: number, pageWidth: number, pageHeight: number): Promise<MobileSamPageResult> {
   if (!mobileSamAvailable()) throw new Error("COMIC_ML_NATIVE_UNAVAILABLE");
+  const modelImage = await comicModelImage(asset);
   const response = await NativeComicSegmentation.segmentBalloons({
-    imageBase64: await bytesToBase64(asset.data, asset.mimeType),
+    imageBase64: await bytesToBase64(modelImage.data, modelImage.mimeType),
     pageIndex, sourceWidth: pageWidth, sourceHeight: pageHeight,
     prompts: prompts.map(prompt => ({ id: prompt.id, box: [prompt.bbox.x0, prompt.bbox.y0, prompt.bbox.x1, prompt.bbox.y1] })),
   });
@@ -154,7 +158,8 @@ export async function segmentComicBalloonsWithMobileSam(asset: ComicPageAsset, p
   console.info(JSON.stringify({ event: "COMIC_ML_BALLOONS_READY", pageIndex, modelVersion: response.modelVersion,
     detected: response.detected ?? regions.length, accepted: regions.length, split: response.split ?? 0, effects: elements.length,
     withoutText: regions.filter(region => !region.text.trim()).length, ocrLines: prompts.length,
-    detectorMs: response.detectorMs, encoderMs: response.encoderMs, totalMs: response.totalMs,
+    detectorMs: response.detectorMs, encoderMs: response.encoderMs, encoderSkipped: response.encoderSkipped === true, totalMs: response.totalMs,
+    sentBytes: modelImage.data.length, originalBytes: asset.data.length,
     javaHeapUsedBytes: response.javaHeapUsedBytes, nativeHeapAllocatedBytes: response.nativeHeapAllocatedBytes }));
   return { regions, containers, elements, modelVersion: response.modelVersion, encoderMs: response.encoderMs,
     totalMs: response.totalMs, peakEstimateBytes: response.peakEstimateBytes };
@@ -202,6 +207,49 @@ export function decodeMask(encoded: string, width: number, height: number): Comi
   }
   if (cursor !== data.length || maskArea({ width, height, data }) === 0) throw new Error("COMIC_ML_INVALID_MASK");
   return { width, height, data };
+}
+
+/** The longest side the native models ever use (ComicSegmentationPlugin.MODEL_SIDE; the detector uses 640). */
+export const COMIC_MODEL_SIDE = 1024;
+
+/**
+ * The page as the models need it: resized here, with the browser's best resampler, so its longest side is
+ * exactly COMIC_MODEL_SIDE, and sent as JPEG 0.92. The whole original page (often megabytes) used to cross
+ * the JS-Android bridge as base64 only to be shrunk to 1024 px on the other side. The native geometry is
+ * derived from the image it receives and the prompts keep their own space (the canvas), so coordinates
+ * are unchanged; the original page stays untouched for reading, zoom and the cutouts.
+ * A page already this small, or one whose size cannot be read for certain, goes as it is.
+ */
+export async function comicModelImage(asset: Pick<ComicPageAsset, "data" | "mimeType">): Promise<{ data: Uint8Array; mimeType: string; resized: boolean }> {
+  const original = { data: asset.data, mimeType: asset.mimeType, resized: false };
+  const size = comicImageDimensions(asset.data.subarray(0, COMIC_HEADER_BYTES));
+  if (!size || Math.max(size.width, size.height) <= COMIC_MODEL_SIDE || typeof createImageBitmap !== "function") return original;
+  const scale = COMIC_MODEL_SIDE / Math.max(size.width, size.height);
+  const width = Math.max(1, Math.round(size.width * scale)), height = Math.max(1, Math.round(size.height * scale));
+  let bitmap: ImageBitmap | null = null;
+  try {
+    bitmap = await createImageBitmap(new Blob([new Uint8Array(asset.data)], { type: asset.mimeType }), { resizeWidth: width, resizeHeight: height, resizeQuality: "high" });
+    if (bitmap.width !== width || bitmap.height !== height) return original;
+    const blob = await encodeJpeg(bitmap, width, height);
+    return blob ? { data: new Uint8Array(await blob.arrayBuffer()), mimeType: "image/jpeg", resized: true } : original;
+  } catch { return original; }
+  finally { bitmap?.close(); }
+}
+
+async function encodeJpeg(bitmap: ImageBitmap, width: number, height: number): Promise<Blob | null> {
+  if (typeof OffscreenCanvas === "function") {
+    const canvas = new OffscreenCanvas(width, height), context = canvas.getContext("2d");
+    if (!context) return null;
+    context.drawImage(bitmap, 0, 0);
+    return canvas.convertToBlob({ type: "image/jpeg", quality: .92 });
+  }
+  if (typeof document === "undefined") return null;
+  const canvas = document.createElement("canvas"); canvas.width = width; canvas.height = height;
+  const context = canvas.getContext("2d"); if (!context) return null;
+  context.drawImage(bitmap, 0, 0);
+  const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/jpeg", .92));
+  canvas.width = canvas.height = 0;
+  return blob;
 }
 
 async function bytesToBase64(bytes: Uint8Array, mime: string): Promise<string> {

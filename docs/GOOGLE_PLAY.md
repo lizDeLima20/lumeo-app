@@ -15,19 +15,29 @@ Pacote: `com.lumeo.reader` · `minSdk` 23 · `targetSdk`/`compileSdk` 36 (exigid
 ## O que já está no código
 
 - AAB assinado com a chave de upload: `npm run android:bundle` → `~/Downloads/Lumeo-PlayStore-v<versionName>-<versionCode>.aab` (confere o certificado; nunca substitui um AAB existente — cada envio à Play precisa de um `versionCode` maior).
-- Anúncios (AdMob + consentimento UMP): plugin `LumeoAdsPlugin`, `src/monetization/AdsController.ts`. Banner adaptativo só em Início, Biblioteca e Explorar; nunca no leitor, audiolivros ou configurações; nunca com Premium.
+- Anúncios (AdMob + consentimento UMP): plugin `LumeoAdsPlugin`, `src/monetization/AdsController.ts`.
+  - Banner adaptativo nas telas Biblioteca, gênero, Explorar, detalhes do livro e Audiolivros (`MONETIZATION.adRoutes`), acima da navegação inferior.
+  - Nos leitores, no máximo a cada 5 páginas de livro ou 3 de HQ, só no espaço livre abaixo do conteúdo (`ReaderAdSlot`).
+  - Nunca sobre diálogos ou menus abertos, nunca nas configurações. **Os banners aparecem só no plano gratuito** (decisão de 2026-11-26, que substitui a de 2026-11-23): o Premium não vê anúncios (nem banners, nem vídeos premiados) e não tem os limites do plano gratuito; o formulário de consentimento do Google também não é pedido a uma conta Premium.
   - Debug: IDs oficiais de teste do Google.
-  - Release: IDs reais em `~/.lumeo/admob.properties` (`appId=`, `bannerId=`, `enabled=true`). Sem esse arquivo, o release sai sem anúncios.
+  - Release: IDs reais em `~/.lumeo/admob.properties`, com duas chaves separadas:
+    - `enabled=true` liga só o SDK e os banners (exige `appId` e `bannerId`). Downloads, importações e links do Drive continuam livres.
+    - `rewards=true` (só junto com `enabled=true`) liga também os vídeos premiados e as regras do plano gratuito: downloads e links do Drive, capítulos de audiolivros (3 grátis, depois 1 vídeo libera os próximos 3; o saldo segue entre pastas) e importações do aparelho (alternadas, com a vez gratuita autorizada para uso offline). Exige `rewardedId`, a função `rewards` publicada no Supabase e a SSV no bloco (ver `docs/REWARDS_BACKEND.md`).
+    - Sem `enabled=true`, o release sai sem anúncios, sem o SDK iniciando e sem a permissão de ID de publicidade.
+    - O build recusa IDs fora do formato, IDs de contas AdMob diferentes ou os IDs de teste do Google num release com anúncios.
+    - Um **AAB** (qualquer tarefa `bundle`) é recusado se tiver `testDeviceIds`, IDs de teste do Google (mesmo com anúncios desligados), `-PlumeoRewardDiagnostic` (pré-visualização das regras e tela de diagnóstico), `debugRewards` ou for de debug. O APK de teste continua podendo levar tudo isso.
 - Play Billing 9.1.0: plugin `LumeoBillingPlugin`, `src/monetization/PremiumManager.ts`, tela `PremiumView` (rota `premium`, item "Lumeo Premium" no menu). Preços vêm do Play, no país de cobrança de quem compra; nada de preço no código.
 - Novas compras: **só o Premium anual** (`lumeo_premium`, plano base `annual`, 1 fase, `P1Y`, renovação automática, sem ofertas de entrada). A regra é conferida no app (`annualOffer`) e no nativo (`PremiumOfferRules.java`). Compras antigas de outros produtos continuam restauráveis e válidas no servidor. Sem oferta válida, a compra fica desabilitada: nunca há preço estimado, conversão ou valor de reserva.
 - O idioma da interface não define país, moeda nem preço: isso depende da conta Google Play. O app mostra literalmente o `getFormattedPrice()`.
-- Regras do Premium (decididas no servidor, `functions/src/entitlement.ts`):
-  - Ativo, em carência ou **cancelado dentro do período pago** → Premium, sem anúncios, até a data de expiração.
+- Regras do Premium (decididas no servidor, `supabase/functions/_shared/entitlement.ts`):
+  - Ativo, em carência ou **cancelado dentro do período pago** → Premium (sem anúncios, sem vídeos obrigatórios e sem limites), até a data de expiração.
   - Expirado, suspenso, pausado, revogado ou reembolsado → plano gratuito, com anúncios (se os anúncios reais estiverem ligados).
   - Sem conexão, o app usa a última resposta do servidor, mas uma assinatura que passou da data volta ao gratuito até o servidor confirmar a renovação.
   - Compradores da Hotmart: Premium sem prazo, pelo mesmo mecanismo de conta/e-mail verificado, sem migração para assinatura.
 - Idiomas: `pt-BR`, `pt-PT`, `en-US`, `es` (interface) e `values`, `values-pt-rPT`, `values-en`, `values-es` (controles de audiolivros e lembretes). Francês não está incluído nesta etapa.
-- Backend (Firebase, sem deploy feito): `functions/` (`verifyPlayPurchase`, `getEntitlement`, `playBillingNotifications`, `hotmartWebhook`), `firestore.rules`, `firebase.json`, `.firebaserc`.
+- Backend atual: Supabase Edge Functions do projeto existente, sem Blaze — ver `docs/PREMIUM_BACKEND.md` e `docs/REWARDS_BACKEND.md`.
+  - Conferido de fora em 2026-11-23 (pedidos sem login aos endereços públicos): `premium`, `account` e `account-admin` **respondem** (publicadas); `rewards` **não existe** (404). Migrações, segredos e agendamento não podem ser vistos de fora: conferir com `supabase/manual/premium_preflight_readonly.sql`.
+- Backend anterior (Firebase, nunca publicado, mantido como referência): `functions/` (`verifyPlayPurchase`, `getEntitlement`, `playBillingNotifications`, `hotmartWebhook`), `firestore.rules`, `firebase.json`, `.firebaserc`. As recompensas do Firebase (regra antiga de 5 downloads) foram isoladas em `functions/legacy/` e não são compiladas nem publicadas.
 - Textos em português, inglês e espanhol.
 
 ## Firebase Console (projeto lumeo-leitor)
@@ -85,6 +95,16 @@ Pacote: `com.lumeo.reader` · `minSdk` 23 · `targetSdk`/`compileSdk` 36 (exigid
 - [ ] Notificações em tempo real: tópico `projects/lumeo-leitor/topics/play-billing`.
 - [ ] Usuários e permissões: convidar a conta de serviço das funções com "Ver dados financeiros" e "Gerenciar pedidos e assinaturas".
 
+**Monetização com AdMob (código pronto, anúncios reais desligados)**
+- IDs oficiais em `~/.lumeo/admob.properties`, com `enabled=false`. Com isso, o release sai sem anúncios e sem exigir vídeos. Debug usa os IDs de teste do Google.
+- Etapa 1, só banners: `enabled=true` e nenhuma chave `rewards` (ou `rewards=false`). Não depende de servidor; a tela Premium não promete "sem vídeos" nem "sem limite de links", porque o plano gratuito também não os tem.
+- Etapa 2, vídeos premiados: `rewards=true`, só depois dos itens abaixo.
+- [ ] Servidor de recompensas: a Edge Function `rewards` do Supabase (**não publicada**: 404 em 2026-11-23), com as migrações `202611210001_ad_rewards.sql` e `202611230001_reward_audio_offline.sql` e o segredo `ADMOB_REWARDED_AD_UNIT`. Passo a passo em `docs/REWARDS_BACKEND.md`. Sem o segredo válido, nenhum vídeo começa e nada é creditado.
+- [ ] AdMob → bloco de vídeo premiado → verificação do lado do servidor (SSV) com a URL `https://rasonfawfsvyfhjkinbp.supabase.co/functions/v1/rewards/ssv`. Sem isso, nenhum vídeo real gera crédito.
+- [ ] Testes: os blocos de teste do Google não enviam a confirmação assinada, e o servidor **nunca** credita sem ela (não existe modo "confiar no app"). As telas e o fluxo podem ser vistos no APK de teste (`-PlumeoRewardDiagnostic=true`, regras guardadas no celular, sem segurança); o servidor real só se testa com o bloco real num aparelho de teste registrado (`testDeviceIds`), que recebe anúncios de teste pelo bloco real; confirmar no primeiro teste que o callback da SSV chega (`REWARD_CREDITED` nos logs da função) antes de qualquer outro passo.
+- [ ] Ligar anúncios reais só com autorização: `enabled=true` (etapa 1) ou `enabled=true` + `rewards=true` (etapa 2), e gerar um novo AAB.
+- [ ] Antes de publicar um AAB com anúncios, na Play Console: declaração de anúncios ("contém anúncios"), declaração do ID de publicidade (uso: publicidade ou marketing; o build com anúncios inclui `com.google.android.gms.permission.AD_ID`) e Segurança dos dados (ID de publicidade e interações com anúncios coletados e compartilhados com o Google para publicidade, análise e prevenção de fraude).
+
 **Política de Privacidade: validar antes de publicar** (texto em `src/i18n/PrivacyPolicyContent.ts`, nos 4 idiomas)
 - [ ] Revisão jurídica, inclusive da tradução para pt-PT.
 - [ ] Identificação do responsável pelos dados e um contato real: o código só tem "canal oficial", sem e-mail.
@@ -103,8 +123,10 @@ Pacote: `com.lumeo.reader` · `minSdk` 23 · `targetSdk`/`compileSdk` 36 (exigid
 **AdMob**
 - [ ] Criar o app no AdMob vinculado ao `com.lumeo.reader` e um bloco de banner adaptativo.
 - [ ] Mensagem de consentimento GDPR (e, se aplicável, estados dos EUA) no "Privacidade e mensagens".
-- [ ] `app-ads.txt` no site do desenvolvedor.
-- [ ] Só depois da validação: preencher `~/.lumeo/admob.properties` com `enabled=true`.
+- [x] `app-ads.txt` no site do desenvolvedor: `https://lumeo-livros.vercel.app/app-ads.txt` (repositório `projeto-lumeo`). O site do desenvolvedor na ficha da Play precisa ser esse domínio.
+- [ ] Conferir no AdMob os IDs do `admob.properties`: app `~3715731681`, banner `/2646192596`, vídeo premiado `/4648493226`.
+- [ ] Cadastrar os aparelhos de teste no AdMob antes de testar o release; nunca tocar em anúncios reais.
+- [ ] Só depois da validação: `enabled=true` em `~/.lumeo/admob.properties` (e `rewards=true` só na etapa 2).
 
 **Testes**
 - [ ] Faixa de teste interno com o AAB; testadores de licença (compras de teste sem cobrança).

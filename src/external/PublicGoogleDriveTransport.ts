@@ -1,3 +1,4 @@
+import { DriveNetworkLog, driveRequestKind } from "../diagnostics/DriveNetworkLog";
 import { NativeGoogleDrivePublicIdentity } from "../services/NativeGoogleDrivePublicIdentity";
 
 export interface PublicDriveResource { id: string; key?: string; }
@@ -18,11 +19,21 @@ export class PublicGoogleDriveTransport {
     const { headers, caller } = await this.identified(resource, extra);
     // Never log the path (which can contain a book id) or the API key.
     console.info(JSON.stringify({ event: "DRIVE_PUBLIC_REQUEST", androidIdentity: Boolean(caller), resourceKey: Boolean(resource?.key) }));
-    const response = await this.fetcher(`https://www.googleapis.com/drive/v3/${path}`, {
-      headers, signal, credentials: "omit", referrerPolicy: "no-referrer",
-    });
+    const started = Date.now(), request = driveRequestKind(path);
+    let response: Response;
+    try {
+      response = await this.fetcher(`https://www.googleapis.com/drive/v3/${path}`, {
+        headers, signal, credentials: "omit", referrerPolicy: "no-referrer",
+      });
+    } catch (error) {
+      // A response the WebView may not read (no CORS header) arrives here as a bare network error.
+      DriveNetworkLog.record({ request, transport: "public", outcome: requestFailure(error, signal), ms: Date.now() - started });
+      throw error;
+    }
+    if (response.ok) DriveNetworkLog.record({ request, transport: "public", outcome: "ok", status: response.status, ms: Date.now() - started });
     if (!response.ok) {
       const failure = await PublicGoogleDriveTransport.failure(response);
+      DriveNetworkLog.record({ request, transport: "public", outcome: "http", status: failure.status, reason: failure.reason, ms: Date.now() - started });
       // The API response has no credentials. Do not include request URLs or file IDs.
       console.warn(JSON.stringify({ event: "DRIVE_PUBLIC_RESPONSE", status: failure.status, reason: failure.reason ?? null, message: failure.message ?? null,
         androidIdentity: Boolean(caller), androidCertHeader: Boolean(headers["X-Android-Cert"]) }));
@@ -57,7 +68,20 @@ export class PublicGoogleDriveTransport {
       const error = body.error;
       reason = typeof error?.errors?.[0]?.reason === "string" ? error.errors[0].reason : typeof error?.status === "string" ? error.status : undefined;
       message = typeof error?.message === "string" ? error.message.slice(0, 160) : undefined;
-    } catch { /* Non-JSON failures are classified by HTTP status only. */ }
+    } catch {
+      // Google's "Sorry..." page for traffic it takes as automated: temporary, and not about this file.
+      const body = await response.clone().text().catch(() => "");
+      if (response.status === 403 && /<title>\s*Sorry/i.test(body)) reason = "automatedQueries";
+    }
     return { status: response.status, reason, message };
   }
+}
+
+/** Signals aborted because a request ran out of time, not because the person cancelled. */
+export const TIMED_OUT_SIGNALS = new WeakSet<AbortSignal>();
+
+/** How a request that got no response ended: the caller cancelled it, it ran out of time, or the network dropped it. */
+export function requestFailure(error: unknown, signal: AbortSignal): "cancelled" | "timeout" | "network" {
+  if (error instanceof DOMException && error.name === "AbortError") return TIMED_OUT_SIGNALS.has(signal) ? "timeout" : "cancelled";
+  return "network";
 }

@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { zipSync, strToU8 } from "fflate";
 import { GoogleDriveAccessError, GoogleDriveLibraryService, type GoogleLibraryFile } from "../src/external/GoogleDriveLibraryService";
-import { GoogleDriveLibraryRepository, type GoogleDriveFolderNode, type GoogleDriveLibraryEntry, type GoogleDriveLibrarySource } from "../src/external/GoogleDriveLibraryRepository";
+import { GoogleDriveLibraryRepository, type GoogleDriveFolderNode, type GoogleDriveLibraryEntry, type GoogleDriveLibrarySource, type GoogleDriveLibrarySyncState } from "../src/external/GoogleDriveLibraryRepository";
 import type { StorageAdapter } from "../src/services/StorageService";
-import { PERSONAL_DRIVE_SYNC_VERSION, PersonalDriveLibraryService } from "../src/services/PersonalDriveLibraryService";
+import { PERSONAL_DRIVE_SYNC_VERSION, PersonalDriveLibraryService, UNREADABLE_FOLDER_ATTEMPTS } from "../src/services/PersonalDriveLibraryService";
 import { driveChildFolders, driveFilesIn, driveFirstUnlisted, driveRootOf, driveSections, driveTrail } from "../src/services/PersonalDriveFolderTree";
 import { cbzCoverByRange, firstCbzPage, readCbzDirectory } from "../src/services/CbzRangeCover";
 import { PersonalDriveCoverResolver } from "../src/services/PersonalDriveCoverResolver";
@@ -47,14 +47,20 @@ function fakeDrive(options: { pageSize?: number; forbidden?: string[]; log?: str
 const source: GoogleDriveLibrarySource = { id: "src", userId: "personal", name: "HQs da Marvel", driveName: "Hq's", contentType: "comic",
   folderId: "root", folderUrl: "https://drive.google.com/drive/folders/root", createdAt: "", updatedAt: "" };
 
-async function syncAll(drive: GoogleDriveLibraryService, priority?: () => string | null, retryDelaysMs: readonly number[] = [0, 0]) {
-  const entries: GoogleDriveLibraryEntry[] = [], byId = new Map<string, GoogleDriveFolderNode>();
-  let final: unknown = null;
-  const result = await new PersonalDriveLibraryService(drive).listProgressively(source, [], null, new AbortController().signal, async (batch, state, _progress, folders) => {
-    entries.push(...batch); folders.forEach(node => byId.set(node.folderId, { ...byId.get(node.folderId), ...node, listed: Boolean(byId.get(node.folderId)?.listed || node.listed) }));
-    final = state;
-  }, { priority, retryDelaysMs });
-  return { entries, nodes: [...byId.values()], final: final as { completed: boolean; version: number }, result };
+/** Syncs as the app does: a run that stops is resumed from its saved state (reopening, or Tentar novamente). */
+async function syncAll(drive: GoogleDriveLibraryService, priority?: () => string | null, retryDelaysMs: readonly number[] = [0, 0], maxRuns = UNREADABLE_FOLDER_ATTEMPTS) {
+  const entries: GoogleDriveLibraryEntry[] = [], byId = new Map<string, GoogleDriveFolderNode>(), errors: unknown[] = [], runs: Array<{ completed: boolean }> = [];
+  let final: GoogleDriveLibrarySyncState | null = null, result: { folderName: string } | null = null;
+  for (let run = 0; run < maxRuns && !final?.completed; run++) {
+    try {
+      result = await new PersonalDriveLibraryService(drive).listProgressively(source, [...entries], final, new AbortController().signal, async (batch, state, _progress, folders) => {
+        entries.push(...batch); folders.forEach(node => byId.set(node.folderId, { ...byId.get(node.folderId), ...node, listed: Boolean(byId.get(node.folderId)?.listed || node.listed) }));
+        final = state;
+      }, { priority, retryDelaysMs });
+    } catch (error) { errors.push(error); }
+    runs.push({ completed: Boolean(final?.completed) });
+  }
+  return { entries, nodes: [...byId.values()], final: final as unknown as { completed: boolean; version: number; queue: unknown[] }, result, errors, runs };
 }
 
 describe("one category per source, Drive's real tree below it", () => {
@@ -83,9 +89,26 @@ describe("one category per source, Drive's real tree below it", () => {
     const recovered = await syncAll(fakeDrive({ dropped: { vingadores: 2 } }));
     assert.ok(["av1", "av2", "av3"].every(id => recovered.entries.some(entry => entry.fileId === id)));
     assert.equal(recovered.nodes.find(node => node.folderId === "vingadores")!.error, undefined);
+    assert.equal(recovered.errors.length, 0, "recovered within the same sync");
+  });
+
+  it("a connection that keeps failing never finishes the sync: the folder stays queued and is read on the next one", async () => {
     const lost = await syncAll(fakeDrive({ dropped: { vingadores: 5 } }));
-    assert.equal(lost.nodes.find(node => node.folderId === "vingadores")!.error, "DRIVE_CONNECTION_FAILED");
+    assert.equal((lost.errors[0] as GoogleDriveAccessError).code, "DRIVE_CONNECTION_FAILED", "the first sync stops and says why");
+    assert.equal(lost.runs[0]!.completed, false, "never completed with a folder left unread");
+    assert.equal(lost.nodes.find(node => node.folderId === "vingadores")!.error, undefined, "a network failure never marks the folder");
+    assert.ok(["av1", "av2", "av3"].every(id => lost.entries.some(entry => entry.fileId === id)), "its comics arrive on the next sync");
     assert.equal(lost.final.completed, true);
+    const ids = lost.entries.map(entry => entry.fileId); assert.equal(new Set(ids).size, ids.length, "nothing listed twice");
+  });
+
+  it("a folder Drive refuses is retried in later syncs before it is marked, and the rest is listed meanwhile", async () => {
+    const { runs, errors, nodes, final } = await syncAll(fakeDrive({ forbidden: ["proibida"] }));
+    assert.deepEqual(runs.map(run => run.completed), [false, false, true]);
+    assert.equal(errors.length, UNREADABLE_FOLDER_ATTEMPTS - 1);
+    assert.ok(errors.every(error => (error as GoogleDriveAccessError).code === "DRIVE_FOLDER_FORBIDDEN"));
+    assert.ok(nodes.filter(node => node.folderId !== "proibida").every(node => node.listed), "the other folders did not wait");
+    assert.equal(nodes.find(node => node.folderId === "proibida")!.error, "DRIVE_FOLDER_FORBIDDEN"); assert.equal(final.queue.length, 0);
   });
 
   it("the folder open on screen is listed before the rest of the queue", async () => {

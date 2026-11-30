@@ -1,14 +1,14 @@
 import { MONETIZATION } from "./MonetizationConfig";
-import { LumeoBilling, type PlayProduct, type ServerEntitlement } from "./NativeMonetization";
+import { LumeoBilling, type PlayProduct, type PurchaseHealth, type ServerEntitlement } from "./NativeMonetization";
 
 export interface PremiumState { status: "unknown" | "free" | "premium"; source: string | null; expiresAt: string | null; offline: boolean; }
 export interface PlanOffer { productId: string; offerToken: string; price: string; currencyCode: string; }
-type Billing = Pick<typeof LumeoBilling.plugin, "products" | "purchase" | "restore" | "entitlement" | "cachedEntitlement" | "manageSubscriptions" | "addListener">;
+type Billing = Pick<typeof LumeoBilling.plugin, "products" | "purchase" | "restore" | "entitlement" | "cachedEntitlement" | "manageSubscriptions" | "addListener"> & Partial<Pick<typeof LumeoBilling.plugin, "health">>;
 
 /**
- * Whether this account has Lumeo Premium. The answer is the server's (Cloud Functions reading
- * Google Play and Hotmart); the last answer is kept only to hide ads while offline. Nothing on
- * the device can grant Premium by itself.
+ * Whether this account has Lumeo Premium. The answer is the server's (Lumeo's Supabase functions
+ * reading Google Play and Hotmart); the last answer is kept only to hide ads while offline. Nothing
+ * on the device can grant Premium by itself.
  */
 export class PremiumManager {
   private state: PremiumState = { status: "unknown", source: null, expiresAt: null, offline: false };
@@ -39,6 +39,19 @@ export class PremiumManager {
     if (!this.billing) return null;
     const { products } = await this.billing.products();
     return annualOffer(products);
+  }
+  /**
+   * Whether a purchase may start: only while the server can confirm it. Otherwise Google Play would
+   * charge and refund three days later with no Premium in between. No answer in 5 seconds is a no.
+   * Never changes anyone's Premium.
+   */
+  public async purchaseHealth(wait = 5000): Promise<PurchaseHealth> {
+    if (!this.billing?.health) return { purchasesEnabled: false, reason: "UNAVAILABLE" };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<PurchaseHealth>(resolve => { timer = setTimeout(() => resolve({ purchasesEnabled: false, reason: "TIMEOUT" }), wait); });
+    try {
+      return await Promise.race([this.billing.health().then(value => ({ purchasesEnabled: value?.purchasesEnabled === true, reason: value?.reason }), () => ({ purchasesEnabled: false, reason: "UNAVAILABLE" })), late]);
+    } finally { clearTimeout(timer); }
   }
   public async purchase(offer: PlanOffer): Promise<ServerEntitlement> {
     if (!this.billing) throw new Error("BILLING_UNAVAILABLE");

@@ -5,17 +5,22 @@ import { DriveComicShelf } from "./DriveComicShelf";
 import { PersonalDriveCoverResolver, driveCoverThumbnail, driveLocalFirstPage, type DriveCoverCache } from "../services/PersonalDriveCoverResolver";
 import { comicRangeReader } from "../services/DriveComicRange";
 import { driveShelfFor } from "../services/DriveShelves";
+import { catalogDisplayTitle } from "../services/DriveCatalogTitles";
 import { driveChildFolders, driveFilesIn, driveFirstUnlisted, driveRootOf, driveSections, driveTrail } from "../services/PersonalDriveFolderTree";
 import type { Book } from "../models/Book";
 import { createLumeoCoverPlaceholder } from "../components/Book3DFaces";
 import { PersonalDriveImporter } from "../services/PersonalDriveImporter";
 import { PERSONAL_DRIVE_CATALOG_RULES } from "../services/PersonalDriveCatalogSource";
-import { PERSONAL_DRIVE_SYNC_VERSION, PersonalDriveLibraryService } from "../services/PersonalDriveLibraryService";
+import { PERSONAL_DRIVE_SYNC_VERSION, PersonalDriveLibraryService, driveFailureKind } from "../services/PersonalDriveLibraryService";
+import { DriveLinkHolds } from "../services/DriveLinkHolds";
 import { BaseView } from "./BaseView";
 import { DownloadProgressIcon } from "./DownloadProgressIcon";
+import { NO_HOLD, RewardGate, type UsageHold } from "../monetization/RewardGate";
 import { DriveItemDetails, type DriveItemDetailsInput, type DriveItemDownloadUpdate } from "./DriveItemDetails";
 import { driveDownloadFailure } from "../services/DriveDownloadMessage";
 import { I18nManager, type TranslationKey } from "../i18n/I18nManager";
+import { NativeNetworkDiagnostics } from "../services/NativeNetworkDiagnostics";
+import { ComicArchiveUnavailableError } from "../importers/LocalFileImporter";
 import { LIBRARY_CHOICE_ART, libraryChoiceStyle } from "./LibraryChoiceStyle";
 
 const tr = (key: TranslationKey, parameters?: Readonly<Record<string, string | number>>): string => I18nManager.shared.t(key, parameters);
@@ -135,7 +140,7 @@ export class PersonalDriveLibraryView extends BaseView {
     };
     const makeCard = (entry: GoogleDriveLibraryEntry): HTMLElement => {
       const book = local(entry), card = this.createElement("article", "catalog-card"), coverFrame = this.createElement("div", "catalog-card__cover-frame"), cover = this.createElement("button", "catalog-card__cover") as HTMLButtonElement;
-      const title = entry.title || stripExtension(entry.name); cover.type = "button"; cover.setAttribute("aria-label", tr("drive.detailsOf", { title }));
+      const title = bookLabel(entry); cover.type = "button"; cover.setAttribute("aria-label", tr("drive.detailsOf", { title }));
       const image = this.createElement("img", "") as HTMLImageElement; image.alt = tr("drive.coverOf", { title }); image.loading = "lazy"; image.decoding = "async"; bindCoverBackdrop(cover, image);
       const initial = book?.cover || this.coverResolver.peek(entry), placeholder = createLumeoCoverPlaceholder(title);
       // The generic Lumeo cover is deliberately mounted first. It is removed only
@@ -292,14 +297,30 @@ export class PersonalDriveLibraryView extends BaseView {
       entries = await this.sources.entries(); sourcesList = await this.sources.all();
       for (const value of sourcesList) folderNodes.set(value.id, await this.sources.folders(value.id));
       drawFilters(); drawGrid();
+      // Catalog titles known now: downloaded books still named bk_<hash> take them (title only, in place).
+      void Promise.resolve(entries).then(known => this.importer.retitleCatalogBooks(known)).then(books => books.forEach(book => this.reclassified(book))).catch(() => undefined);
     };
     const chooseInitialMode = async (): Promise<void> => {
       const savedSources = await this.sources.all(), hasBooks = savedSources.some(source => (source.contentType ?? "book") === "book"), hasComics = savedSources.some(source => source.contentType === "comic");
       applyMode(hasBooks && !hasComics ? "book" : hasComics && !hasBooks ? "comic" : "choice");
     };
+    // The video watched for each new link, settled once (see DriveLinkHolds).
+    const linkHolds = new DriveLinkHolds();
+    /** Drive refused a new link's folder: the video is given back and the link taken out. */
+    const refuseLink = async (source: GoogleDriveLibrarySource): Promise<void> => {
+      if (!await linkHolds.refused(source.id)) return;
+      await this.sources.remove(source.id, "falha-importacao").then(() => this.sources.purge(source.id, "falha-importacao")).catch(() => false);
+      entries = entries.filter(entry => entry.sourceId !== source.id); sourcesList = sourcesList.filter(value => value.id !== source.id); drawFilters(); drawGrid();
+      status.textContent = tr("ads.link.failedKept");
+    };
+    // The last source left pending: a later source syncing must not hide that it is still unfinished.
+    let pendingNotice: { source: GoogleDriveLibrarySource; text: string } | null = null;
     const sync = async (source: GoogleDriveLibrarySource): Promise<boolean> => {
       this.controller?.abort(); const controller = this.controller = new AbortController(); lastSource = source; retry.classList.add("is-hidden"); status.textContent = tr("drive.syncing");
+      // The first checkpoint comes once the folder itself was read.
+      let readable = false;
       try { const existing = await this.sources.entries(source.id), resume = await this.sources.syncState(source.id); const listed = await this.service.listProgressively(source, existing, resume, controller.signal, async (batch, state, value, folders) => {
+          if (!readable) { readable = true; void linkHolds.read(source.id); }
           if (folders.length) folderNodes.set(source.id, await this.sources.appendFolders(source.id, folders));
           if (batch.length) { const saved = await this.sources.appendEntries(source.id, batch); entries = [...entries.filter(entry => entry.sourceId !== source.id), ...saved]; }
           if (batch.length || folders.length) {
@@ -317,27 +338,45 @@ export class PersonalDriveLibraryView extends BaseView {
           }
         }, { priority: () => comicShelf?.sourceId === source.id ? driveFirstUnlisted(folderNodes.get(source.id) ?? [], source.folderId) : openFolder?.sourceId === source.id ? openFolder.folderId : null });
         // A source saved as "Link N" takes the folder's real name as soon as it is known.
+        if (pendingNotice?.source.id === source.id) pendingNotice = null;
         if (/^Link\s+\d+$/i.test(source.name) && listed.folderName) { const renamed = await this.sources.rename(source.id, listed.folderName).catch(() => null); if (renamed) { lastSource = renamed; await cache(); } }
         return true;
-      } catch (error) { if (controller.signal.aborted) return false; console.warn(JSON.stringify({ event: "PERSONAL_DRIVE_SYNC_FAILED", sourceId: source.id, reason: error instanceof Error ? error.name : "unknown", detail: safeErrorDetail(error) })); status.textContent = message(error); retry.classList.remove("is-hidden"); return false;
+      } catch (error) { if (controller.signal.aborted) return false; console.warn(JSON.stringify({ event: "PERSONAL_DRIVE_SYNC_FAILED", sourceId: source.id, reason: error instanceof Error ? error.name : "unknown", detail: safeErrorDetail(error) }));
+        const kind = driveFailureKind(error, controller.signal);
+        // Only Drive saying a new link's folder cannot be read takes it back out.
+        if (kind === "unreadable" && !readable && linkHolds.has(source.id)) { await refuseLink(source); retry.classList.add("is-hidden"); return false; }
+        // Anything else leaves the source, its books and its queue as they are, to be read again.
+        status.textContent = kind === "retry" || readable ? `${message(error)} ${tr(linkHolds.has(source.id) ? "drive.linkPending" : "drive.syncPending")}` : message(error);
+        pendingNotice = { source, text: status.textContent };
+        retry.classList.remove("is-hidden"); return false;
       } finally { if (this.controller === controller) this.controller = null; }
     };
     /* The icon follows the bytes really received; success is shown only after the file is
      * saved locally, and only then the book opens in the reader that fits it. */
+    const gating = new Set<string>();
     const download = async (entry: GoogleDriveLibraryEntry, button: HTMLButtonElement, icon: DownloadProgressIcon): Promise<void> => {
       // One download per file, whether it was asked for on the card or on its details page.
       if (button.disabled || downloads.has(entry.fileId)) return;
+      if (gating.has(entry.fileId)) return;
+      // A book, comic or manga on the free plan spends a download credit (1 video = 2 downloads), earned by a
+      // video the person chose to watch; spent only once the file is on the device. Audio is not charged here.
+      gating.add(entry.fileId);
+      const hold = await (entry.contentType === "audiobook" ? Promise.resolve(NO_HOLD) : RewardGate.current.hold("download")).finally(() => gating.delete(entry.fileId));
+      if (!hold) return;
       const controller = new AbortController(); button.disabled = true; button.setAttribute("aria-busy", "true"); icon.set("downloading", 0); report(entry.fileId, { state: "downloading", percent: 0 }); status.textContent = tr("drive.downloading", { title: bookLabel(entry) });
-      try { const contentType = entry.contentType === "comic" ? "comic" : "book", source = sourcesList.find(value => value.id === entry.sourceId), shelf = source ? driveShelfFor(entry, source) : null; const book = await this.importer.importListedFile({ id: entry.fileId, name: entry.name, mimeType: entry.mimeType, size: entry.size, modifiedTime: entry.modifiedTime, resourceKey: entry.resourceKey }, entry.genre, controller.signal, contentType, (done, _total, _name, percent) => { if (done > 0) return; icon.progress(percent ?? null); report(entry.fileId, percent == null ? { state: "indeterminate", percent: null } : { state: "downloading", percent }); if (percent === 100) { icon.set("saving", 100); report(entry.fileId, { state: "saving", percent: 100 }); } }, shelf);
-        icon.set("done", 100); finished.set(entry.fileId, book.id); await this.refreshGenres(); this.saved(book); report(entry.fileId, { state: "done", percent: 100 }); status.textContent = tr("drive.availableOffline", { title: bookLabel(entry) });
+      try { const contentType = entry.contentType === "comic" ? "comic" : "book", source = sourcesList.find(value => value.id === entry.sourceId), shelf = source ? driveShelfFor(entry, source) : null; const book = await this.importer.importListedFile({ id: entry.fileId, name: entry.name, mimeType: entry.mimeType, size: entry.size, modifiedTime: entry.modifiedTime, resourceKey: entry.resourceKey }, entry.genre, controller.signal, contentType, (done, _total, _name, percent) => { if (done > 0) return; icon.progress(percent ?? null); report(entry.fileId, percent == null ? { state: "indeterminate", percent: null } : { state: "downloading", percent }); if (percent === 100) { icon.set("saving", 100); report(entry.fileId, { state: "saving", percent: 100 }); } }, shelf, catalogDisplayTitle(entry));
+        void hold.commit(); icon.set("done", 100); finished.set(entry.fileId, book.id); await this.refreshGenres(); this.saved(book); report(entry.fileId, { state: "done", percent: 100 }); status.textContent = tr("drive.availableOffline", { title: bookLabel(entry) }); const released = hold.status?.downloadCredits; if (typeof released === "number" && !hold.status?.premium) status.textContent += ` ${tr("ads.downloadsLeft", { count: released })}`; // free plan: downloads still released
         // With its details page open, the page's button turns into Abrir instead.
         if (watchers.get(entry.fileId)?.size) return;
         await new Promise<void>(resolve => window.setTimeout(resolve, 420)); this.open(book.id);
-      } catch (error) { button.disabled = false; button.removeAttribute("aria-busy"); icon.set("error", 0);
+      } catch (error) { button.disabled = false; button.removeAttribute("aria-busy"); icon.set("error", 0); void hold.release();
         // The cause decides the advice: access, network, storage, format or size.
         const failure = driveDownloadFailure(error);
         console.warn(JSON.stringify({ event: "PERSONAL_DRIVE_DOWNLOAD_FAILED", sourceId: entry.sourceId, kind: failure.kind, code: (error as { code?: unknown })?.code ?? null, status: (error as { status?: unknown })?.status ?? null, detail: safeErrorDetail(error) }));
-        report(entry.fileId, { state: "error", percent: 0, message: failure.message }); status.textContent = failure.message;
+        // The real cause, in Android's log (adb logcat -s LumeoDownload): codes only, and the language shown.
+        NativeNetworkDiagnostics.log("DOWNLOAD_SHOWN_FAILURE", { kind: failure.kind, key: failure.messageKey, code: String((error as { code?: unknown })?.code ?? (error as Error)?.name ?? "unknown"), locale: I18nManager.shared.getLocale(),
+          reason: error instanceof ComicArchiveUnavailableError ? error.reason.replace(/[^\w :.-]/g, "").slice(0, 120) : null });
+        report(entry.fileId, { state: "error", percent: 0, message: failure.message, messageKey: failure.messageKey }); status.textContent = failure.message;
       }
     };
     const openManager = (): void => {
@@ -367,15 +406,24 @@ export class PersonalDriveLibraryView extends BaseView {
       const updateConfirm = (): void => { bookType.setAttribute("aria-checked", String(chosen === "book")); comicType.setAttribute("aria-checked", String(chosen === "comic")); audioType.setAttribute("aria-checked", String(chosen === "audiobook")); addButton.disabled = !chosen || !nameInput.value.trim(); };
       ([[bookType, "book"], [comicType, "comic"], [audioType, "audiobook"]] as const).forEach(([button, value]) => { button.type = "button"; button.setAttribute("role", "radio"); button.addEventListener("click", () => { chosen = value; updateConfirm(); }); typeRow.append(button); });
       nameInput.addEventListener("input", updateConfirm); confirm.append(nameInput, typeRow, addButton); updateConfirm(); input.type = "url"; input.placeholder = tr("drive.pasteLink"); input.setAttribute("aria-label", input.placeholder); const linkIcon = icon("link"); linkIcon.classList.add("personal-drive-library__link-icon"); linkField.append(linkIcon, input); submit.type = "submit"; form.append(linkField, submit);
-      const note = this.createElement("p", "catalog__status"), list = this.createElement("div", "personal-drive-library__source-list"), close = this.createElement("button", "personal-drive-library__close", tr("drive.close")); close.type = "button"; close.addEventListener("click", () => dialog.close());
+      const note = this.createElement("p", "catalog__status"), list = this.createElement("div", "personal-drive-library__source-list"), links = this.createElement("section", "personal-drive-library__links"), linksToggle = this.createElement("button", "personal-drive-library__links-toggle") as HTMLButtonElement, linksTitle = this.createElement("span", "personal-drive-library__links-title"), close = this.createElement("button", "personal-drive-library__close", tr("drive.close")); close.type = "button"; close.addEventListener("click", () => dialog.close());
+      // "Links adicionados (N)": closed when the window opens, one tap shows every link with its type
+      // and trash button. The rows are drawn either way, so opening it is instant and nothing reloads.
+      const arrow = document.createElementNS("http://www.w3.org/2000/svg", "svg"), arrowPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      arrow.setAttribute("viewBox", "0 0 24 24"); arrow.setAttribute("fill", "none"); arrow.setAttribute("aria-hidden", "true"); arrow.classList.add("personal-drive-library__links-arrow");
+      arrowPath.setAttribute("d", "M7.5 10 12 14.5 16.5 10"); arrowPath.setAttribute("stroke", "currentColor"); arrowPath.setAttribute("stroke-width", "2"); arrowPath.setAttribute("stroke-linecap", "round"); arrowPath.setAttribute("stroke-linejoin", "round"); arrow.append(arrowPath);
+      list.id = "personal-drive-library-links"; list.hidden = true; links.hidden = true; linksToggle.type = "button"; linksToggle.setAttribute("aria-expanded", "false"); linksToggle.setAttribute("aria-controls", list.id);
+      linksToggle.append(linksTitle, arrow); links.append(linksToggle, list);
+      linksToggle.addEventListener("click", () => { const open = list.hidden; list.hidden = !open; linksToggle.setAttribute("aria-expanded", String(open)); });
       const reclassify = async (source: GoogleDriveLibrarySource): Promise<void> => { if (source.contentType === "audiobook") return; const sourceEntries = await this.sources.entries(source.id), changed = await this.importer.reclassifyListedFiles(sourceEntries.map(entry => entry.fileId), source.contentType ?? "book"); changed.forEach(book => this.reclassified(book)); };
-      const renderSources = async (): Promise<void> => { const rows = await this.sources.all(); list.replaceChildren(); rows.forEach((source, index) => { const labelText = source.name || tr("drive.linkN", { number: index + 1 }), row = this.createElement("div", "personal-drive-library__source"), folder = this.createElement("span", "personal-drive-library__source-folder"), label = this.createElement("button", "personal-drive-library__source-name", labelText) as HTMLButtonElement, type = this.createElement("button", "personal-drive-library__type") as HTMLButtonElement; folder.append(icon("folder")); type.type = "button"; label.type = "button";
+      const renderSources = async (): Promise<void> => { const rows = await this.sources.all(); list.replaceChildren(); linksTitle.textContent = tr("drive.addedLinks", { count: rows.length }); rows.forEach((source, index) => { const labelText = source.name || tr("drive.linkN", { number: index + 1 }), row = this.createElement("div", "personal-drive-library__source"), folder = this.createElement("span", "personal-drive-library__source-folder"), label = this.createElement("button", "personal-drive-library__source-name", labelText) as HTMLButtonElement, type = this.createElement("button", "personal-drive-library__type") as HTMLButtonElement; folder.append(icon("folder")); type.type = "button"; label.type = "button";
         label.title = source.driveName && source.driveName !== source.name ? tr("drive.renameHintDrive", { name: source.driveName }) : tr("drive.renameHint");
         label.addEventListener("click", () => void (async () => { const next = window.prompt(tr("drive.renamePrompt"), source.name)?.trim(); if (!next || next === source.name) return;
           const renamed = await this.sources.rename(source.id, next).catch(error => { note.textContent = message(error); return null; }); if (!renamed) return; if (selectedGenre === source.name) selectedGenre = renamed.name;
           await cache(); await renderSources(); note.textContent = tr("drive.renamed", { name: renamed.name }); })()); const typeLabel = (value: GoogleDriveLibrarySource["contentType"]) => value === "comic" ? tr("drive.typeComicsLong") : value === "audiobook" ? tr("drive.typeAudiobooks") : tr("drive.books"); const updateType = async (): Promise<void> => { const types: GoogleDriveLibrarySource["contentType"][] = ["book", "comic", "audiobook"], current = source.contentType ?? "book", next = types[(types.indexOf(current) + 1) % types.length]!, updated = await this.sources.updateContentType(source.id, next); if (!updated) return; source = updated; entries = entries.map(entry => entry.sourceId === updated.id ? { ...entry, contentType: updated.contentType } : entry); await reclassify(updated); await cache(); drawFilters(); drawGrid(); note.textContent = tr("drive.reclassified", { name: updated.name, type: typeLabel(updated.contentType) }); updateTypeButton(); void sync(updated); }; const updateTypeButton = (): void => { const value = source.contentType ?? "book", comic = value === "comic"; type.replaceChildren(icon(comic ? "comic" : "book"), document.createTextNode(typeLabel(value))); type.setAttribute("aria-label", tr("drive.changeType", { name: labelText, type: typeLabel(value) })); }; updateTypeButton(); type.addEventListener("click", () => void updateType()); const remove = this.createElement("button", "personal-drive-library__delete"); remove.type = "button"; remove.setAttribute("aria-label", tr("drive.removeNamed", { name: labelText })); remove.title = tr("drive.removeLink"); remove.append(icon("trash")); remove.addEventListener("click", () => void (async () => { if (!window.confirm(tr("drive.removeConfirm", { name: labelText }))) return; await this.sources.remove(source.id, "lixeira"); entries = entries.filter(entry => entry.sourceId !== source.id); sourcesList = sourcesList.filter(value => value.id !== source.id); drawFilters(); drawGrid(); await renderSources(); })()); row.append(folder, label, type, remove); list.append(row); });
         // Removed sources keep their data and can come back as they were.
         const removedRows = await this.sources.removed().catch(() => []);
+        links.hidden = !rows.length && !removedRows.length;
         if (removedRows.length) {
           list.append(this.createElement("p", "personal-drive-library__removed-title", tr("drive.removed")));
           removedRows.forEach(({ source: gone }) => {
@@ -412,13 +460,23 @@ export class PersonalDriveLibraryView extends BaseView {
         }
         confirm.hidden = false; updateConfirm(); nameInput.focus();
       } catch (error) { note.textContent = message(error); } finally { submit.disabled = false; } })());
-      addButton.addEventListener("click", () => void (async () => { if (!pending || !chosen || !nameInput.value.trim()) return; addButton.disabled = true; try {
+      addButton.addEventListener("click", () => void (async () => { if (!pending || !chosen || !nameInput.value.trim()) return; addButton.disabled = true; let hold: UsageHold = NO_HOLD; try {
+        // A folder already active in the library is no new import: nothing to charge. Anything else -
+        // a new link, or one brought back from the trash - asks the account's record of charged links:
+        // a link this account already paid for (on any device) is free, any other needs its video.
+        const folderId = GoogleDriveLibraryRepository.parse(pending.link).folderId;
+        const active = (await this.sources.all()).some(value => value.folderId === folderId);
+        NativeNetworkDiagnostics.log("REWARD_LINK_ADD", { active, type: chosen });
+        if (!active) { const granted = await RewardGate.current.hold("link", folderId); NativeNetworkDiagnostics.log("REWARD_LINK_GATE", { granted: Boolean(granted), free: Boolean(granted?.status?.free), left: granted?.status?.linksLeft ?? null }); if (!granted) { updateConfirm(); return; } hold = granted; }
         const result = await this.sources.saveLink(pending.link, chosen, nameInput.value.trim(), pending.driveName || undefined);
         input.value = ""; confirm.hidden = true; pending = null; if (result.source.contentType !== "audiobook") await reclassify(result.source);
         entries = entries.map(entry => entry.sourceId === result.source.id ? { ...entry, contentType: result.source.contentType, genre: result.source.name } : entry);
-        await renderSources(); await cache(); await chooseInitialMode(); dialog.close(); void sync(result.source);
-      } catch (error) { note.textContent = message(error); updateConfirm(); } })());
-      panel.append(form, note, confirm, list, close); dialog.append(panel); dialog.addEventListener("close", () => dialog.remove(), { once: true }); document.body.append(dialog); void renderSources(); dialog.showModal();
+        await renderSources(); await cache(); await chooseInitialMode(); dialog.close();
+        // Spent once the folder could be read (settleLink); leaving the screen midway is not a failure.
+        linkHolds.add(result.source.id, hold);
+        void sync(result.source);
+      } catch (error) { void hold.release(); note.textContent = message(error); updateConfirm(); } })());
+      panel.append(form, note, confirm, links, close); dialog.append(panel); dialog.addEventListener("close", () => dialog.remove(), { once: true }); document.body.append(dialog); void renderSources(); dialog.showModal();
     };
     bookChoice.addEventListener("click", () => applyMode("book")); comicChoice.addEventListener("click", () => applyMode("comic")); backToChoice.addEventListener("click", () => applyMode("choice"));
     retry.addEventListener("click", () => { if (lastSource) void sync(lastSource); }); search.addEventListener("input", () => { visibleLimit = 60; drawGrid(); }); more.addEventListener("click", () => { if (comicShelf) { comicShelf.showMore(); return; } visibleLimit += 60; drawGrid(); }); applyMode("choice"); void (async () => { await cache(); const savedSources = await this.sources.all(); await chooseInitialMode();
@@ -428,12 +486,18 @@ export class PersonalDriveLibraryView extends BaseView {
         const state = await this.sources.syncState(source.id), cached = await this.sources.entries(source.id);
         // Book catalogs read with older rules are read once again (comics are not catalogs).
         const olderCatalogRules = (source.contentType ?? "book") === "book" && Boolean(state) && (state!.catalogRules ?? 0) < PERSONAL_DRIVE_CATALOG_RULES;
-        if ((state && !state.completed) || (!state && cached.length === 0) || (state && state.version !== PERSONAL_DRIVE_SYNC_VERSION) || olderCatalogRules) await sync(source);
-      } })(); return section;
+        if ((state && !state.completed) || (!state && cached.length === 0) || (state && state.version !== PERSONAL_DRIVE_SYNC_VERSION) || olderCatalogRules || (state?.completed && cached.length === 0)) await sync(source);
+      }
+      // A link added while these ran was interrupted by them (one sync at a time): it is read now.
+      for (const id of linkHolds.ids()) { const added = (await this.sources.all()).find(value => value.id === id); if (added) await sync(added); }
+      // Set inside sync(), which TypeScript cannot follow from here.
+      const notice = pendingNotice as { source: GoogleDriveLibrarySource; text: string } | null;
+      if (notice && section.isConnected) { lastSource = notice.source; status.textContent = notice.text; retry.classList.remove("is-hidden"); }
+      })(); return section;
   }
   /** The same page for every book and comic: only what the metadata really has is shown. */
   private showDetails(entry: GoogleDriveLibraryEntry, book: Book | undefined, card: { coverUrl?: string } & Pick<DriveItemDetailsInput, "downloaded" | "current" | "watch" | "download" | "open">): void {
-    const comic = entry.contentType === "comic", title = cleanText(entry.title) ?? book?.title ?? stripExtension(entry.name);
+    const comic = entry.contentType === "comic", title = catalogDisplayTitle(entry) ?? cleanText(entry.title) ?? book?.title ?? stripExtension(entry.name);
     const collection = (entry.collectionPath ?? []).map(name => name.trim()).filter(Boolean).join(" › ");
     const author = cleanText(entry.author) ?? (book?.author && book.author !== tr("drive.unknownAuthor") ? cleanText(book.author) : undefined);
     const facts: Array<readonly [string, string]> = [];
@@ -457,7 +521,7 @@ export class PersonalDriveLibraryView extends BaseView {
 function version(entry: GoogleDriveLibraryEntry): string { return entry.modifiedTime ?? `${entry.name}:${entry.size ?? ""}`; }
 function fold(value: string): string { return value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("pt-BR").trim(); }
 /** What the reader calls a book: its title, never a storage name such as bk_<64 hex>.epub. */
-function bookLabel(entry: GoogleDriveLibraryEntry): string { return cleanText(entry.title) ?? stripExtension(entry.name); }
+function bookLabel(entry: GoogleDriveLibraryEntry): string { return catalogDisplayTitle(entry) ?? cleanText(entry.title) ?? stripExtension(entry.name); }
 function stripExtension(value: string): string { return value.replace(/\.(pdf|epub|cbr|cbz)$/i, ""); }
 function extension(value: string): string { return value.match(/\.([a-z0-9]+)$/i)?.[1] ?? ""; }
 function message(error: unknown): string {

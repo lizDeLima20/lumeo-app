@@ -9,15 +9,22 @@ const icon = () => readFileSync("src/views/DownloadProgressIcon.ts", "utf8");
 describe("vitrine Explorar: três capas por linha", () => {
   it("usa três colunas proporcionais com espaçamento mínimo e sem cartões", () => {
     const rules = css();
-    assert.match(rules, /\.catalog\.personal-drive-library \.catalog__grid\{grid-template-columns:repeat\(3,minmax\(0,1fr\)\);gap:\.25px;margin:0;padding:0\}/);
+    // Three proportional columns on a phone with only a few pixels between covers (4, 5 or 7 on larger screens).
+    const grid = /\.catalog\.personal-drive-library \.catalog__grid\{grid-template-columns:repeat\(3,minmax\(0,1fr\)\);column-gap:(\d+)px;row-gap:\d+px;margin:0;padding:0 \d+px\}/.exec(rules);
+    assert.ok(grid, "three proportional columns"); assert.ok(Number(grid![1]) <= 6, "minimal spacing between covers");
     assert.match(rules, /\.catalog\.personal-drive-library \.catalog-card\{[^}]*margin:0;padding:0;border:0;[^}]*background:transparent;box-shadow:none\}/);
     assert.match(rules, /\.catalog\.personal-drive-library \.catalog-card__cover img\{[^}]*object-fit:contain/, "a capa nunca é cortada nem deformada");
     assert.match(rules, /-webkit-line-clamp:2;[^}]*font-size:\.68rem/, "título pequeno com no máximo duas linhas");
   });
   it("aproxima a grade das bordas no celular sem criar rolagem horizontal", () => {
     const rules = css();
-    assert.match(rules, /@media\(max-width:40rem\)\{\.catalog\.personal-drive-library \.catalog__grid\{margin-inline:calc\(-1rem \+ 1px\)\}\}/, "nunca passa da margem de 1rem do page-shell");
-    assert.equal(/personal-drive-library[^{}]*\{[^}]*100vw/.test(rules), false);
+    // Close to the edges without ever going past the page: no negative side margin (scripts/check-responsive.mjs
+    // also renders Explorar on 11 screens and fails on any sideways scroll).
+    assert.equal(/personal-drive-library[^{}]*\.catalog__grid\{[^}]*margin-inline:calc\(-/.test(rules), false, "nunca passa da margem do page-shell");
+    assert.match(readFileSync("scripts/check-responsive.mjs", "utf8"), /\["explorar", `explore\.html/);
+    // Full-bleed sections (the search row, the welcome art) may span the screen only when centred on it.
+    const wide = [...rules.matchAll(/personal-drive-library[^{}]*\{([^}]*100vw[^}]*)\}/g)].map(match => match[1]!);
+    assert.ok(wide.every(rule => rule.includes("margin-inline:calc(50% - 50vw)")), "100vw only as a centred full-bleed band");
   });
   it("mostra só o título na grade, sem ano nem sinopse", () => {
     const source = view();

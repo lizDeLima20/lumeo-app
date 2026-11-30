@@ -1,6 +1,8 @@
 import type { RouteName } from "../core/Router";
 import type { NavigationItem } from "../navigation/NavigationItem";
 import { I18nManager, type TranslationKey } from "../i18n/I18nManager";
+import { ShareLumeo } from "../services/ShareLumeo";
+import { shareIcon } from "./ShareInvite";
 
 const tr = (key: TranslationKey, parameters?: Readonly<Record<string, string | number>>): string => I18nManager.shared.t(key, parameters);
 
@@ -90,10 +92,14 @@ export class MobileNavigationDrawer {
   private navigationButton(item: NavigationItem): HTMLButtonElement {
     const button = document.createElement("button"); button.type = "button";
     button.className = `drawer-link${item.primary ? " drawer-link--primary" : ""}`;
-    const icon = document.createElement("span"); icon.className = "drawer-link__icon"; icon.textContent = item.icon; icon.setAttribute("aria-hidden", "true");
+    const icon = document.createElement("span"); icon.className = "drawer-link__icon"; icon.setAttribute("aria-hidden", "true");
+    if (item.action === "share") icon.append(shareIcon()); else icon.textContent = item.icon;
     const label = document.createElement("span"); label.textContent = this.i18n.t(item.labelKey); button.append(icon, label);
     if (item.route && window.location.pathname === `/${item.route}`) { button.classList.add("drawer-link--current"); button.setAttribute("aria-current", "page"); }
-    button.addEventListener("click", () => { this.close(false); item.route ? this.onNavigate(item.route) : this.onLogout(); }); return button;
+    button.addEventListener("click", () => {
+      this.close(false);
+      if (item.route) this.onNavigate(item.route); else if (item.action === "share") void ShareLumeo.fromMenu(); else this.onLogout();
+    }); return button;
   }
   private addDriveLinkButton(): HTMLButtonElement {
     const button = document.createElement("button"); button.type = "button"; button.className = "drawer-link drawer-link--drive";

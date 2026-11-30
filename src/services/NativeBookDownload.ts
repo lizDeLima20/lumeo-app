@@ -1,6 +1,8 @@
 import { Capacitor, registerPlugin, type Plugin, type PluginListenerHandle } from "@capacitor/core";
 import type { CatalogDownloadLink } from "./CatalogService";
 import type { AndroidCatalogDownloadBridge, CatalogDownloadProgress } from "./CatalogDownloadService";
+import { waitForNetwork } from "../external/DriveFileSignature";
+import { NativeNetworkDiagnostics } from "./NativeNetworkDiagnostics";
 
 interface NativeDownloadOptions { bookId: string; url: string; format: CatalogDownloadLink["format"]; expectedSize?: number; sha256?: string; }
 interface NativeDownloadResult { bookId: string; uri: string; size: number; sha256: string | null; mimeType: string; existing: boolean; }
@@ -45,6 +47,9 @@ export class CapacitorNativeBookDownloadBridge implements AndroidCatalogDownload
       signal?.addEventListener("abort", cancel, { once: true });
       const urls = [...new Set([link.downloadUrl, ...(link.downloadUrls ?? [])])];
       let lastError: unknown;
+      // A dropped connection (Wi-Fi to 4G/5G, a tunnel, the phone asleep) is tried again, waiting for
+      // the network to come back - without closing Lumeo. Permission, space and cancel stop at once.
+      for (let round = 0; ; round++) {
       for (const url of urls) {
         try {
           this.log("BFF_URL_OK", { bookId: link.bookId, sourceHost: new URL(url).host });
@@ -62,7 +67,11 @@ export class CapacitorNativeBookDownloadBridge implements AndroidCatalogDownload
           this.log("ALTERNATIVE_URL_RETRY", { bookId: link.bookId, errorCode: code });
         }
       }
-      throw lastError;
+      const code = NativeBookDownloadError.from(lastError).code;
+      if (round >= NATIVE_RETRY_DELAYS_MS.length || signal?.aborted || !NATIVE_RETRYABLE.has(code)) throw lastError;
+      NativeNetworkDiagnostics.log("DOWNLOAD_RETRY", { source: "catalog", code, attempt: round + 2 });
+      await waitForNetwork(signal ?? new AbortController().signal, NATIVE_RETRY_DELAYS_MS[round]!);
+      }
     } catch (error) {
       throw NativeBookDownloadError.from(error);
     } finally {
@@ -109,6 +118,10 @@ export function reportNativeDownloadDiagnostic(stage: string, details: Record<st
   const string = (key: string): string | undefined => typeof details[key] === "string" ? details[key] : undefined;
   void NativeBookDownload.logDiagnostic({ stage, bookId: string("bookId"), errorCode: string("errorCode"), exceptionClass: string("exceptionClass") }).catch(() => undefined);
 }
+
+/** Native failure codes that a new try can fix (the connection, not the file or the permission). */
+const NATIVE_RETRYABLE = new Set(["NETWORK_ERROR", "TIMEOUT", "FILE_SIZE_INVALID", "HTTP_OTHER", "UNKNOWN", "DOWNLOAD_EMPTY_RESPONSE"]);
+export const NATIVE_RETRY_DELAYS_MS: number[] = [1_000, 3_000, 6_000];
 
 export class NativeBookDownloadError extends Error {
   public constructor(public readonly code: string, message: string) { super(message); }

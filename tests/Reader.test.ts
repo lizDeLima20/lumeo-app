@@ -75,13 +75,17 @@ describe("Reader completion sequence", () => {
     assert.match(reader, /navigation\.currentPage>=this\.manager\.navigation\.totalPages/);
     assert.doesNotMatch(reader, /offerCompletionReview/);
   });
-  it("usesTheExistingReviewRepositoryInsideTheClosingSpread", async () => {
-    const reader = await import("node:fs/promises").then((fs) => fs.readFile(new URL("../src/views/ReaderView.ts", import.meta.url), "utf8"));
-    const dialog = await import("node:fs/promises").then((fs) => fs.readFile(new URL("../src/views/ReadingReviewDialog.ts", import.meta.url), "utf8"));
-    const styles = await import("node:fs/promises").then((fs) => fs.readFile(new URL("../src/styles/reading-review.css", import.meta.url), "utf8"));
-    assert.match(reader, /this\.reviews\.save\(\{ userId:this\.readerUserId!/);
-    assert.match(dialog, /renderEmbedded/);
+  it("theFinalLeafNoLongerAsksForLumeosOwnRating: Google Play's sheet comes after the reader closes", async () => {
+    const read = (path: string) => import("node:fs/promises").then((fs) => fs.readFile(new URL(`../${path}`, import.meta.url), "utf8"));
+    const reader = await read("src/views/ReaderView.ts"), styles = await read("src/styles/reading-review.css");
+    // Before: five stars of Lumeo's own on the closing spread. Now: "Leitura concluída" and Close.
+    assert.doesNotMatch(reader, /ReadingReviewDialog|this\.reviews\.save/);
+    assert.match(reader, /this\.i18n\.t\("reader\.completion\.title"\)/);
+    assert.match(reader, /closing\.addEventListener\("click", \(\) => this\.closeCompletionSequence\(\)\)/);
     assert.match(styles, /reader-completion-sequence/);
+    assert.match(styles, /\.reader-completion-done \{/);
+    // Reviews already stored are still merged with the account (App), untouched.
+    assert.match(await read("src/core/App.ts"), /new ReadingReviewRepository\(this\.database\)/);
   });
 });
 

@@ -23,8 +23,8 @@ export class LibraryView extends BaseView {
       this.createElement("h1", "page-title", this.t("ui.library.title")),
       this.createElement("p", "page-subtitle", this.t("ui.library.subtitle")),
     );
-    const search=document.createElement("label");search.className="library-search";search.setAttribute("aria-label",this.t("ui.library.search"));
-    const searchIcon=this.createElement("span","library-search__icon","⌕");searchIcon.setAttribute("aria-hidden","true");const input=document.createElement("input");input.type="search";input.placeholder=this.t("ui.library.searchPlaceholder");search.append(searchIcon,input);heading.append(search);section.append(heading);
+    // No search field on the shelves (2026-11-21): Explorar Livros and Explorar HQs keep theirs.
+    section.append(heading);
 
     if (!this.state.genres.length) {
       section.append(this.createElement("p", "empty-state", this.t("ui.library.noGenres")));
@@ -36,7 +36,6 @@ export class LibraryView extends BaseView {
       // Comics are shelved by their Drive collection; any genre holding a single book keeps the ordinary shelf.
       section.append(ComicGenreShelf.handles(books) ? new ComicGenreShelf(genre, books, this.onGenreOpen, this.onBookOpen, this.onBookDelete, this.onGenreRename).render()
         : new GenreShelf(genre, books, this.onGenreOpen, this.onBookOpen, this.onBookDelete, this.onGenreRename).render()); });
-    input.addEventListener("input",()=>{const query=input.value.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLocaleLowerCase().trim();section.querySelectorAll<HTMLElement>(".genre-shelf").forEach(shelf=>{shelf.hidden=Boolean(query)&&!shelf.dataset.searchText?.includes(query);});});
     if (!section.querySelector(".genre-shelf")) section.append(this.createElement("p", "empty-state", this.t("ui.library.addFirst")));
     return section;
   }

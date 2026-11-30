@@ -44,6 +44,35 @@ public class PremiumOfferRulesTest {
         assertFalse(PremiumOfferRules.cacheBelongsTo(null, "a"));
     }
 
+    @Test public void tokenHashIsTheOneTheServerComputes() {
+        // supabase/functions/_shared/entitlement.ts hashToken() of the same token.
+        assertEquals("d7a8056e2e00745b24f204673798c789aa43e45c4e3dd791de3b4426327c1f4e", PremiumOfferRules.tokenHash("play-purchase-token-0001"));
+    }
+
+    @Test public void offlineGraceOnlyCarriesARenewingConfirmedSubscriptionForSevenDays() {
+        long expires = PremiumOfferRules.parseIso("2027-10-31T12:00:00.000Z"), day = 24L * 60 * 60 * 1000;
+        assertEquals(expires + 7 * day, PremiumOfferRules.graceUntil(expires, expires + day, true));
+        assertEquals(0, PremiumOfferRules.graceUntil(expires, expires + day, false));
+        assertEquals(0, PremiumOfferRules.graceUntil(expires, expires + 7 * day, true));
+        assertEquals("not needed before the date", 0, PremiumOfferRules.graceUntil(expires, expires - day, true));
+        assertEquals(0, PremiumOfferRules.graceUntil(0, day, true));
+    }
+
+    @Test public void serverDatesAreReadAndWrittenInUtc() {
+        assertEquals(1824984000000L, PremiumOfferRules.parseIso("2027-10-31T12:00:00.000Z"));
+        assertEquals("2027-10-31T12:00:00.000Z", PremiumOfferRules.isoOf(1824984000000L));
+        assertEquals(0, PremiumOfferRules.parseIso("31/10/2027"));
+        assertEquals(0, PremiumOfferRules.parseIso(null));
+    }
+
+    @Test public void serverErrorsKeepTheNamesTheScreensRead() {
+        assertEquals("FAILED_PRECONDITION", LumeoServer.statusFor(412, "FAILED_PRECONDITION"));
+        assertEquals("NOT_FOUND", LumeoServer.statusFor(404, null));
+        assertEquals("UNAUTHENTICATED", LumeoServer.statusFor(401, "<html>"));
+        assertEquals("UNAVAILABLE", LumeoServer.statusFor(502, null));
+        assertEquals("RESOURCE_EXHAUSTED", LumeoServer.statusFor(429, null));
+    }
+
     @Test public void anOfferWithoutPriceIsNotSold() {
         assertFalse(offer("lumeo_premium", "annual", null, 1, "P1Y", RENEWING, " ", "USD"));
         assertFalse(offer("lumeo_premium", "annual", null, 1, "P1Y", RENEWING, "x", null));

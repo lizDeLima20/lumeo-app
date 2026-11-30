@@ -28,7 +28,7 @@ describe("a folha em movimento tem frente, verso e página de baixo reais", () =
     // and any transparent pixels must be flattened onto paper before texture upload.
     assert.match(curl, /display:block!important;transform:none!important;visibility:visible!important;opacity:1!important/);
     assert.match(curl, /if \(face === "source"\) \{/);
-    assert.match(curl, /return this\.opaque\(await snapshot, paper\);/);
+    assert.match(curl, /const drawn = await snapshot;\s*if \(!sized\) throw new Error\("PAGE_CURL_UNSIZED"\);\s*return this\.opaque\(drawn, paper\);/);
   });
   it("livro aberto: frente P, verso P+1 e P+2 embaixo, montados antes da virada", () => {
     // at(start+1) is P on the right, at(start+2) its verso, at(start+3) the page below.
@@ -66,7 +66,9 @@ describe("a folha em movimento tem frente, verso e página de baixo reais", () =
     // Measured on the device: capturing the whole reader for every face made the leaf
     // start ~100ms after the finger and stutter at the end of the turn.
     assert.match(curl, /ignoreElements: \(element: Element\) => document\.body\.contains\(element\)\s*&& element !== page && !page\.contains\(element\) && !element\.contains\(page\)/);
-    assert.match(curl, /private static captureScale\(\): number \{[\s\S]*?density >= 2 \? 1 :/);
+    // Faces at the screen's density up to 2 (measured: +10% capture time; 3 costs +30%), the canvas the same.
+    assert.match(curl, /public static maxDensity = 2;/);
+    assert.match(curl, /private static captureScale\(\): number \{\s*return FlexiblePageCurl\.density\(\);/);
     // One face at a time on a phone, with a frame in between for the finger.
     assert.match(curl, /const front = await this\.captureFace\(page, "front"\);\s*await FlexiblePageCurl\.breathe\(\);/);
     // And the warming itself waits for an idle moment after a turn.

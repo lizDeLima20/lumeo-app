@@ -549,6 +549,15 @@ body[data-sales-catalog="hqs"] .hqs-art-hero__frame-overlay {
 }
 
 body[data-sales-catalog="hqs"] .hqs-art-hero__frame-overlay--desktop { display: none; }
+body[data-sales-catalog="hqs"] .hqs-art-hero__frame-overlay--us-mobile,
+body[data-sales-catalog="hqs"] .hqs-art-hero__frame-overlay--us-desktop { display: none; }
+
+html[data-sales-locale="en-US"] body[data-sales-catalog="hqs"] .hqs-art-hero__frame-overlay--mobile,
+html[data-sales-locale="en-US"] body[data-sales-catalog="hqs"] .hqs-art-hero__frame-overlay--desktop,
+html[data-sales-locale="en-US"] body[data-sales-catalog="hqs"] .hqs-art-hero__frame-overlay--us-mobile,
+html[data-sales-locale="en-US"] body[data-sales-catalog="hqs"] .hqs-art-hero__frame-overlay--us-desktop,
+html[data-sales-locale="en-US"] body[data-sales-catalog="hqs"] .hqs-art-hero__tablet-screen,
+html[data-sales-locale="en-US"] body[data-sales-catalog="hqs"] .hqs-art-hero__phone-screen { display: none; }
 
 body[data-sales-catalog="hqs"] .hqs-art-hero__cta {
   position: absolute;
@@ -566,6 +575,13 @@ body[data-sales-catalog="hqs"] .hqs-art-hero__cta {
   background: transparent;
   appearance: none;
   -webkit-tap-highlight-color: transparent;
+}
+
+html[data-sales-locale="en-US"] body[data-sales-catalog="hqs"] .hqs-art-hero__cta {
+  top: 78.45%;
+  left: 5.7%;
+  width: 88.65%;
+  height: 7.2%;
 }
 
 body[data-sales-catalog="hqs"] .hqs-art-hero__cta:hover,
@@ -592,6 +608,13 @@ body[data-sales-catalog="hqs"] .hqs-art-hero__cta:focus-visible {
     width: 34.4%;
     height: 10.9%;
     border-radius: 1.35rem;
+  }
+
+  html[data-sales-locale="en-US"] body[data-sales-catalog="hqs"] .hqs-art-hero__cta {
+    top: 76.05%;
+    left: 5.05%;
+    width: 34.8%;
+    height: 8.4%;
   }
 }
 

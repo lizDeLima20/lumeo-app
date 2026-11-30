@@ -5,7 +5,9 @@ const tr = (key: TranslationKey, parameters?: Readonly<Record<string, string | n
 /** Download states a details page shows, the same ones the card's round button goes through. */
 export type DriveItemDownloadState = "idle" | "downloading" | "indeterminate" | "saving" | "done" | "error";
 
-export interface DriveItemDownloadUpdate { state: DriveItemDownloadState; percent: number | null; message?: string; }
+export interface DriveItemDownloadUpdate { state: DriveItemDownloadState; percent: number | null; message?: string;
+  /** The advice's key: translated when shown, so it follows the language chosen in Lumeo. */
+  messageKey?: TranslationKey; }
 
 export interface DriveItemDetailsInput {
   kind: "book" | "comic";
@@ -139,7 +141,7 @@ export class DriveItemDetails {
       const percent = update?.state === "saving" ? 100 : update?.state === "downloading" ? update.percent ?? 0 : 0;
       action.style.setProperty("--drive-details-progress", String(Math.max(0, Math.min(100, percent)) / 100));
       const failed = !downloaded && update?.state === "error";
-      note.hidden = !failed; note.textContent = failed ? update?.message ?? tr("details.failed") : "";
+      note.hidden = !failed; note.textContent = failed ? (update?.messageKey ? tr(update.messageKey) : update?.message ?? tr("details.failed")) : "";
     };
     this.stop = input.watch(next => { update = next; paint(); });
     paint();

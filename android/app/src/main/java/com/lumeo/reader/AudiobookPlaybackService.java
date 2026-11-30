@@ -49,6 +49,13 @@ import java.util.concurrent.Executors;
  */
 @OptIn(markerClass = UnstableApi.class)
 public class AudiobookPlaybackService extends MediaSessionService {
+    private static volatile com.google.android.gms.tasks.TaskCompletionSource<Void> privacyShutdown;
+    public static com.google.android.gms.tasks.Task<Void> stopForPrivacy(android.content.Context context) {
+        com.google.android.gms.tasks.TaskCompletionSource<Void> pending = privacyShutdown;
+        com.google.android.gms.tasks.Task<Void> result = pending == null ? com.google.android.gms.tasks.Tasks.forResult(null) : pending.getTask();
+        context.stopService(new android.content.Intent(context, AudiobookPlaybackService.class));
+        return result;
+    }
     private static final String TAG = "AudiobookPlayback";
     static final String COMMAND_REWIND = "com.lumeo.reader.audiobook.REWIND_15";
     static final String COMMAND_FORWARD = "com.lumeo.reader.audiobook.FORWARD_15";
@@ -70,9 +77,10 @@ public class AudiobookPlaybackService extends MediaSessionService {
     @Override
     public void onCreate() {
         super.onCreate();
+        privacyShutdown = new com.google.android.gms.tasks.TaskCompletionSource<>();
         AudioAttributes speech = new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build();
         player = new ExoPlayer.Builder(this)
-            .setMediaSourceFactory(new DefaultMediaSourceFactory(AudiobookMedia.dataSourceFactory(this)))
+            .setMediaSourceFactory(new DefaultMediaSourceFactory(AudiobookMedia.playerDataSourceFactory(this)))
             .setAudioAttributes(speech, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -138,6 +146,13 @@ public class AudiobookPlaybackService extends MediaSessionService {
         cacheExecutor.shutdownNow();
         if (session != null) { session.release(); session = null; }
         if (player != null) { player.release(); player = null; }
+        final com.google.android.gms.tasks.TaskCompletionSource<Void> stopped = privacyShutdown;
+        new Thread(() -> {
+            try {
+                if (!cacheExecutor.awaitTermination(30, java.util.concurrent.TimeUnit.SECONDS)) throw new IllegalStateException("AUDIO_WRITER_STILL_ACTIVE");
+                stopped.trySetResult(null);
+            } catch (Exception error) { stopped.trySetException(error); }
+        }, "lumeo-player-shutdown").start();
         Log.i(TAG, "audiobook.service destroyed");
         super.onDestroy();
     }
