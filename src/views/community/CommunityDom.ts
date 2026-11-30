@@ -18,6 +18,7 @@ export interface CommunityNavigation {
 
 const STATUS_KEYS: Readonly<Record<WorkStatus, TranslationKey>> = {
   draft: "community.status.draft", pending: "community.status.pending", published: "community.status.published", rejected: "community.status.rejected", removed: "community.status.removed",
+  unavailable: "community.status.unavailable",
 };
 const AI_KEYS: Readonly<Record<AiUsage, TranslationKey>> = { none: "community.ai.none", assisted: "community.ai.assisted", generated: "community.ai.generated" };
 
@@ -72,7 +73,11 @@ export function workCard(work: CommunityWork, open: () => void, options: { showS
 /** The message for a failed Community request, in the person's language; never a server detail. */
 export function communityErrorText(error: unknown): string {
   if (error instanceof AuthorDriveFailure) {
-    return tr(error.code === "DRIVE_DENIED" ? "community.drive.denied" : error.code === "INVALID_DRIVE_LINK" ? "community.error.driveLink" : error.code === "DRIVE_NOT_AVAILABLE" ? "community.drive.unavailable" : "community.drive.failed");
+    const keys: Partial<Record<AuthorDriveFailure["code"], TranslationKey>> = {
+      DRIVE_DENIED: "community.drive.denied", INVALID_DRIVE_LINK: "community.error.driveLink", DRIVE_NOT_AVAILABLE: "community.drive.unavailable",
+      DRIVE_FULL: "community.drive.full", DRIVE_REAUTHORIZE: "community.drive.reauthorize", DRIVE_RATE_LIMITED: "community.drive.rateLimited",
+    };
+    return tr(keys[error.code] ?? "community.drive.failed");
   }
   if (LumeoCommunity.closed(error)) return tr("community.error.closed");
   if (!(error instanceof CommunityError)) return tr("community.error.generic");
@@ -85,6 +90,7 @@ export function communityErrorText(error: unknown): string {
     PROFILE_REQUIRED: "community.error.profileRequired", SUSPENDED: "community.error.suspended", PEN_NAME_TAKEN: "community.error.penNameTaken",
     DRIVE_URL: "community.error.driveLink", COVER_URL: "community.error.imageLink", PHOTO_URL: "community.error.imageLink", PEN_NAME: "community.error.penName",
     NOTE: "community.error.noteRequired", SIGN_IN_REQUIRED: "community.error.signIn",
+    CHANGED_SINCE_APPROVAL: "community.error.changed", FILE_UNAVAILABLE: "community.error.fileUnavailable", NOT_READABLE: "community.error.notReadable",
   };
   if (known[detail]) return tr(known[detail] as TranslationKey);
   if (error.status === "RESOURCE_EXHAUSTED") return tr("community.error.tooMany");
@@ -120,3 +126,12 @@ export function relativeDate(iso: string | null): string {
 
 /** A status line for loading and errors at the top of a screen. */
 export function statusLine(): HTMLParagraphElement { const line = el("p", "community-status"); line.setAttribute("role", "status"); return line; }
+
+/** A review note as the author reads it: the automatic ones ("AUTO:<code>") in plain words; a moderator's as written. */
+export function reviewNoteText(note: string): string {
+  if (!note.startsWith("AUTO:")) return note;
+  const code = note.slice(5);
+  if (code === "file.changed_after_approval") return tr("community.auto.changed");
+  if (code.startsWith("link.")) return tr("community.auto.link");
+  return tr("community.auto.file", { code });
+}

@@ -2,6 +2,8 @@ import { BookProject } from "../../studio/domain/BookProject";
 import { ComicProject } from "../../studio/domain/ComicProject";
 import type { StudioProjectKind } from "../../studio/domain/StudioProject";
 import type { LumeoStudio } from "../../studio/LumeoStudio";
+import { StudioCloud, type StudioCloudError } from "../../studio/sync/StudioCloud";
+import type { TranslationKey } from "../../i18n/I18nManager";
 import { BaseView } from "../BaseView";
 import { BookEditor } from "./BookEditor";
 import { ComicEditor } from "./ComicEditor";
@@ -21,7 +23,9 @@ export class StudioView extends BaseView {
   private editor: BookEditor | ComicEditor | null = null;
   private disposed = false;
 
-  public constructor(private readonly studio: LumeoStudio, private readonly projectId: string | null, private readonly navigation: StudioNavigation) { super(); }
+  /** `cloud`: "Projetos privados" in the author's Drive, where the Drive is available (null: no sync box). */
+  public constructor(private readonly studio: LumeoStudio, private readonly projectId: string | null, private readonly navigation: StudioNavigation,
+    private readonly cloud: StudioCloud | null = null) { super(); }
 
   public render(): HTMLElement {
     // BaseView.mount() unmounts before it renders: this render is the live one again.
@@ -66,8 +70,41 @@ export class StudioView extends BaseView {
     create.append(card("comic", "💬", tr("studio.hub.comicTitle"), tr("studio.hub.comicHelp")), card("book", "✒", tr("studio.hub.bookTitle"), tr("studio.hub.bookHelp")));
 
     const projects = el("section", "studio-projects");
-    root.replaceChildren(back, head, create, projects);
+    root.replaceChildren(back, head, create, ...(this.cloud ? [this.paintCloud(this.cloud, projects)] : []), projects);
     void this.paintProjects(projects);
+  }
+
+  /** "Projetos no Google Drive": synced by itself when an account is connected; the button connects one. */
+  private paintCloud(cloud: StudioCloud, projects: HTMLElement): HTMLElement {
+    const box = el("section", "studio-cloud");
+    const account = el("p", "studio-cloud__account"), status = el("p", "studio-cloud__status");
+    status.setAttribute("role", "status");
+    const errors: Readonly<Record<StudioCloudError, TranslationKey>> = { DENIED: "studio.sync.denied", REAUTHORIZE: "studio.sync.reauthorize", FULL: "studio.sync.full", BUSY: "studio.sync.busy", FAILED: "studio.sync.error" };
+    const run = async (connect: boolean): Promise<void> => {
+      sync.disabled = true;
+      if (connect) status.textContent = tr("studio.sync.running");
+      try {
+        await this.studio.idle();
+        const report = await cloud.sync(connect);
+        if (this.disposed || !report) return;
+        account.textContent = tr("studio.sync.account", { account: report.account });
+        const lines = [report.pulled || report.pushed ? tr("studio.sync.changes", { account: report.account, received: report.pulled, sent: report.pushed }) : tr("studio.sync.done", { account: report.account })];
+        if (report.copies) lines.push(tr("studio.sync.copies", { count: report.copies }));
+        if (report.failed) lines.push(tr("studio.sync.failed", { count: report.failed }));
+        status.textContent = lines.join(" ");
+        if (report.pulled || report.copies) await this.paintProjects(projects);
+      } catch (error) {
+        if (!this.disposed) status.textContent = tr(errors[StudioCloud.failure(error).code]);
+      } finally { sync.disabled = false; }
+    };
+    const sync = button("button button--secondary studio-cloud__button", tr("studio.sync.button"), () => void run(true));
+    box.append(el("h2", "studio-cloud__title", tr("studio.sync.title")), el("p", "studio-panel__note", tr("studio.sync.help")), account, sync, status);
+    void cloud.account().then(email => {
+      if (!email || this.disposed) return;
+      account.textContent = tr("studio.sync.account", { account: email });
+      void run(false);
+    });
+    return box;
   }
 
   private async paintProjects(box: HTMLElement): Promise<void> {

@@ -1,6 +1,6 @@
 /** What the Community server (supabase/functions/_shared/communityService.ts) answers. */
 export type WorkKind = "book" | "comic";
-export type WorkStatus = "draft" | "pending" | "published" | "rejected" | "removed";
+export type WorkStatus = "draft" | "pending" | "published" | "rejected" | "removed" | "unavailable";
 export type AiUsage = "none" | "assisted" | "generated";
 export type WorkFormat = "pdf" | "epub" | "cbz" | "folder";
 export type ReportReason = "spam" | "offensive" | "sexual" | "violence" | "copyright" | "minors" | "other";
@@ -77,7 +77,9 @@ export interface FeedQuery { readonly kind?: WorkKind; readonly genre?: string; 
 export interface Feed { readonly works: CommunityWork[]; readonly genres: { genre: string; works: number }[]; readonly next: string | null }
 export interface AuthorPage { readonly author: AuthorProfile; readonly works: CommunityWork[]; readonly followers: number; readonly following: boolean; readonly blocked: boolean; readonly self: boolean }
 export interface ModerationReport { readonly id: string; readonly targetType: "work" | "comment" | "author"; readonly targetId: string; readonly targetAuthor: string | null; readonly reason: ReportReason; readonly details: string; readonly summary: string | null; readonly total: number; readonly createdAt: string | null }
-export interface ModerationQueue { readonly works: CommunityWork[]; readonly reports: ModerationReport[] }
+/** The automatic analysis shown to moderators (never published by itself). */
+export interface AutoReview { readonly verdict: "approved" | "pending" | "rejected"; readonly risk: number; readonly reasons: readonly { code: string; severity: string; where?: string }[] }
+export interface ModerationQueue { readonly works: (CommunityWork & { auto?: AutoReview | null })[]; readonly reports: ModerationReport[] }
 
 /** The server's error name ("NOT_FOUND", "UNAVAILABLE"...) and its detail ("PROFILE_REQUIRED", "INCOMPLETE:COVER"...). */
 export class CommunityError extends Error {

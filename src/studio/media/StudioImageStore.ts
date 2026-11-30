@@ -12,6 +12,8 @@ export interface StudioImage {
 export interface StudioImageRepository {
   put(blob: Blob, width: number, height: number): Promise<string>;
   get(id: string): Promise<StudioImage | null>;
+  /** An image back under its own id (a project synced from another device). */
+  restore(image: StudioImage): Promise<void>;
   delete(ids: readonly string[]): Promise<void>;
 }
 
@@ -33,6 +35,10 @@ export class IndexedDbStudioImageStore implements StudioImageRepository {
     const id = studioId();
     await this.run("readwrite", store => store.put({ id, blob, width, height }));
     return id;
+  }
+
+  public async restore(image: StudioImage): Promise<void> {
+    await this.run("readwrite", store => store.put({ id: image.id, blob: image.blob, width: image.width, height: image.height }));
   }
 
   public async get(id: string): Promise<StudioImage | null> {
@@ -73,5 +79,6 @@ export class MemoryStudioImageStore implements StudioImageRepository {
   public readonly images = new Map<string, StudioImage>();
   public async put(blob: Blob, width: number, height: number): Promise<string> { const id = studioId(); this.images.set(id, { id, blob, width, height }); return id; }
   public async get(id: string): Promise<StudioImage | null> { return this.images.get(id) ?? null; }
+  public async restore(image: StudioImage): Promise<void> { this.images.set(image.id, image); }
   public async delete(ids: readonly string[]): Promise<void> { ids.forEach(id => this.images.delete(id)); }
 }

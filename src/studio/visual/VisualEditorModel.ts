@@ -1,0 +1,148 @@
+import { studioId } from "../domain/StudioProject";
+import { blankPage, createElement, PAGE_HEIGHT, PAGE_WIDTH, type ElementType, type VisualDocument, type VisualElement, type VisualPage } from "./VisualDocument";
+
+/** Which pages the editor works on: the cover only, or the cover and the comic pages. */
+export type EditorScope = "cover" | "pages";
+
+/**
+ * The editor's state and every change it can make, with undo/redo: no DOM, no Konva, so it is
+ * tested on its own. The Konva view (VisualEditorView) draws it and calls these methods.
+ *
+ * History: a snapshot of the document per change (capped), so undo restores exactly what was.
+ * Typing or dragging calls `change(..., { merge })` to keep one step per gesture, not per pixel.
+ */
+export class VisualEditorModel {
+  public static readonly HISTORY = 200;
+  private past: string[] = [];
+  private future: string[] = [];
+  private mergeKey: string | null = null;
+  private readonly listeners = new Set<() => void>();
+  public pageIndex = 0;
+  public selection: string | null = null;
+
+  public constructor(public document: VisualDocument, public readonly scope: EditorScope) {}
+
+  public onChange(listener: () => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
+  private emit(): void { this.listeners.forEach(listener => listener()); }
+
+  /** The pages this editor shows: the cover alone, or the comic pages (the cover is edited apart). */
+  public get pages(): VisualPage[] { return this.scope === "cover" ? [this.document.cover] : this.document.pages; }
+  public get page(): VisualPage { if (this.scope === "pages" && this.document.pages.length === 0) this.document.pages.push(blankPage()); return this.pages[Math.min(this.pageIndex, this.pages.length - 1)]!; }
+  public get selected(): VisualElement | null { return this.page.elements.find(element => element.id === this.selection) ?? null; }
+  public get canUndo(): boolean { return this.past.length > 0; }
+  public get canRedo(): boolean { return this.future.length > 0; }
+
+  /** Every change goes through here: a snapshot for undo, then the change, then the views redraw. */
+  private change(work: () => void, options: { merge?: string } = {}): void {
+    if (!options.merge || options.merge !== this.mergeKey) {
+      this.past.push(JSON.stringify(this.document));
+      if (this.past.length > VisualEditorModel.HISTORY) this.past.shift();
+    }
+    this.mergeKey = options.merge ?? null;
+    this.future = [];
+    work();
+    this.document.revision++;
+    this.emit();
+  }
+
+  public undo(): void {
+    const previous = this.past.pop();
+    if (!previous) return;
+    this.future.push(JSON.stringify(this.document));
+    this.document = JSON.parse(previous) as VisualDocument; this.mergeKey = null; this.clamp(); this.emit();
+  }
+
+  public redo(): void {
+    const next = this.future.pop();
+    if (!next) return;
+    this.past.push(JSON.stringify(this.document));
+    this.document = JSON.parse(next) as VisualDocument; this.mergeKey = null; this.clamp(); this.emit();
+  }
+
+  private clamp(): void {
+    this.pageIndex = Math.max(0, Math.min(this.pageIndex, this.pages.length - 1));
+    if (!this.page.elements.some(element => element.id === this.selection)) this.selection = null;
+  }
+
+  public select(id: string | null): void { this.selection = id; this.mergeKey = null; this.emit(); }
+
+  public goTo(index: number): void { this.pageIndex = Math.max(0, Math.min(index, this.pages.length - 1)); this.selection = null; this.mergeKey = null; this.emit(); }
+
+  // ---- Elements. --------------------------------------------------------------------------------
+
+  public add(type: ElementType, imageId: string | null = null): VisualElement {
+    const element = createElement(type, { x: PAGE_WIDTH / 2, y: PAGE_HEIGHT / 2 }, imageId);
+    this.change(() => { this.page.elements.push(element); this.selection = element.id; });
+    return element;
+  }
+
+  /** A change to one element; `merge` keeps a drag or a typing burst as one undo step. */
+  public update(id: string, patch: Partial<VisualElement>, merge?: string): void {
+    const element = this.page.elements.find(item => item.id === id);
+    if (!element || (element.locked && !("locked" in patch))) return;
+    this.change(() => { Object.assign(element, VisualEditorModel.clean(patch)); }, merge ? { merge: `${merge}:${id}` } : {});
+  }
+
+  private static clean(patch: Partial<VisualElement>): Partial<VisualElement> {
+    const value = { ...patch } as Record<string, unknown>;
+    for (const key of ["x", "y", "w", "h", "rotation"]) if (typeof value[key] === "number") value[key] = Math.round((value[key] as number) * 100) / 100;
+    if (typeof value.w === "number") value.w = Math.max(10, value.w as number);
+    if (typeof value.h === "number") value.h = Math.max(10, value.h as number);
+    if (typeof value.opacity === "number") value.opacity = Math.max(0.05, Math.min(1, value.opacity as number));
+    return value as Partial<VisualElement>;
+  }
+
+  public remove(id: string | null = this.selection): void {
+    if (!id) return;
+    this.change(() => { this.page.elements = this.page.elements.filter(item => item.id !== id); if (this.selection === id) this.selection = null; });
+  }
+
+  public duplicate(id: string | null = this.selection): void {
+    const source = this.page.elements.find(item => item.id === id);
+    if (!source) return;
+    const copy = { ...JSON.parse(JSON.stringify(source)) as VisualElement, id: studioId(), x: source.x + 30, y: source.y + 30 };
+    this.change(() => { this.page.elements.push(copy); this.selection = copy.id; });
+  }
+
+  /** Layers: the list order is the drawing order (last on top). */
+  public arrange(id: string | null, move: "front" | "forward" | "backward" | "back"): void {
+    const list = this.page.elements, index = list.findIndex(item => item.id === id);
+    if (index < 0) return;
+    const target = move === "front" ? list.length - 1 : move === "back" ? 0 : move === "forward" ? Math.min(list.length - 1, index + 1) : Math.max(0, index - 1);
+    if (target === index) return;
+    this.change(() => { const [item] = list.splice(index, 1); list.splice(target, 0, item!); });
+  }
+
+  /** Arrow keys: a small step (Shift: a bigger one). */
+  public nudge(dx: number, dy: number): void {
+    const element = this.selected;
+    if (element) this.update(element.id, { x: element.x + dx, y: element.y + dy }, "nudge");
+  }
+
+  // ---- Pages (comic). -----------------------------------------------------------------------------
+
+  public addPage(duplicate = false): void {
+    if (this.scope !== "pages") return;
+    const page = duplicate ? { ...JSON.parse(JSON.stringify(this.page)) as VisualPage, id: studioId() } : blankPage();
+    if (duplicate) page.elements = page.elements.map(element => ({ ...element, id: studioId() }));
+    this.change(() => { this.document.pages.splice(this.pageIndex + 1, 0, page); this.pageIndex++; this.selection = null; });
+  }
+
+  public removePage(): void {
+    if (this.scope !== "pages") return;
+    this.change(() => {
+      this.document.pages.splice(this.pageIndex, 1);
+      if (this.document.pages.length === 0) this.document.pages.push(blankPage());
+      this.pageIndex = Math.min(this.pageIndex, this.document.pages.length - 1); this.selection = null;
+    });
+  }
+
+  public movePage(offset: -1 | 1): void {
+    if (this.scope !== "pages") return;
+    const from = this.pageIndex, to = from + offset;
+    if (to < 0 || to >= this.document.pages.length) return;
+    this.change(() => { const [page] = this.document.pages.splice(from, 1); this.document.pages.splice(to, 0, page!); this.pageIndex = to; });
+  }
+
+  public setBackground(color: string): void { this.change(() => { this.page.background = color; }, { merge: `background:${this.page.id}` }); }
+}

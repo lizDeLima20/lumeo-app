@@ -1,6 +1,7 @@
 import type { TranslationKey } from "../../i18n/I18nManager";
+import { reviewNoteText } from "./CommunityDom";
 import { I18nManager } from "../../i18n/I18nManager";
-import { driveImageUrl, parseWorkLink } from "../../community/AuthorDrive";
+import { AuthorDriveFailure, driveImageUrl, parseWorkLink } from "../../community/AuthorDrive";
 import { AI_USAGES, COMMUNITY_GENRES, type AiUsage, type CommunityWork, type WorkDraft, type WorkFormat, type WorkKind } from "../../community/CommunityTypes";
 import { LumeoCommunity } from "../../community/LumeoCommunity";
 import type { StudioProject } from "../../studio/domain/StudioProject";
@@ -32,10 +33,13 @@ export function openPublishDialog(community: LumeoCommunity, studio: LumeoStudio
   const work = target.work, project = target.project;
   return openDialog(tr(work ? "community.publish.editTitle" : "community.publish.title"), (panel, close) => {
     let coverUrl = work?.coverUrl ?? null, driveUrl = work?.driveUrl ?? null, format: WorkFormat | null = work?.format ?? null;
+    // "Lumeo — Meu Feed": books in Meus Livros, comics in Minhas HQs (docs/STUDIO_COMMUNITY_SPEC.md §3).
+    const folder = target.kind === "comic" ? "publicComics" as const : "publicBooks" as const;
+    const coverFileId = (url: string | null): string | null => { try { return url ? new URL(url).searchParams.get("id") : null; } catch { return null; } };
     const status = el("p", "community-status"); status.setAttribute("role", "status");
     const busy = (on: boolean): void => { panel.querySelectorAll("button").forEach(item => { (item as HTMLButtonElement).disabled = on; }); };
 
-    if (work) { const row = el("div", "community-dialog__actions"); row.append(statusChip(work.status)); if (work.reviewNote) row.append(el("span", "community-dialog__help", tr("community.reviewNote", { note: work.reviewNote }))); panel.append(row); }
+    if (work) { const row = el("div", "community-dialog__actions"); row.append(statusChip(work.status)); if (work.reviewNote) row.append(el("span", "community-dialog__help", tr("community.reviewNote", { note: reviewNoteText(work.reviewNote) }))); panel.append(row); }
     if (work?.status === "published") panel.append(el("p", "community-dialog__warning", tr("community.publish.reReview")));
 
     const title = el("input", "input"); title.maxLength = 120; title.value = work?.title ?? project?.title ?? "";
@@ -62,7 +66,10 @@ export function openPublishDialog(community: LumeoCommunity, studio: LumeoStudio
     const coverActions = el("div", "community-dialog__actions");
     const sendCover = async (name: string, type: string, bytes: Uint8Array): Promise<void> => {
       busy(true); status.textContent = tr("community.drive.sending");
-      try { const upload = await community.drive.publish(name, type, bytes); coverUrl = driveImageUrl(upload.fileId); status.textContent = tr("community.drive.coverSent"); paintCover(); }
+      try {
+        if (!community.drive) throw new AuthorDriveFailure("DRIVE_NOT_AVAILABLE");
+        const upload = await community.drive.publish(name, type, bytes, { folder, role: "workCover", ...(coverFileId(coverUrl) ? { replaceFileId: coverFileId(coverUrl)! } : {}) });
+        coverUrl = driveImageUrl(upload.fileId); status.textContent = tr("community.drive.coverSent"); paintCover(); }
       catch (error) { status.textContent = communityErrorText(error); }
       finally { busy(false); }
     };
@@ -97,7 +104,9 @@ export function openPublishDialog(community: LumeoCommunity, studio: LumeoStudio
           const chosen = formats.value as StudioExportFormat;
           const file = await studio.exporter().export(project, chosen, (done, total) => { status.textContent = tr("studio.export.progress", { done, total }); });
           status.textContent = tr("community.drive.sending");
-          const upload = await community.drive.publish(file.name, file.mimeType, file.bytes);
+          if (!community.drive) throw new AuthorDriveFailure("DRIVE_NOT_AVAILABLE");
+          const previous = driveUrl ? (() => { try { const link = parseWorkLink(driveUrl!); return link.kind === "file" ? link.id : null; } catch { return null; } })() : null;
+          const upload = await community.drive.publish(file.name, file.mimeType, file.bytes, { folder, role: "workFile", ...(previous ? { replaceFileId: previous } : {}) });
           driveUrl = upload.viewUrl; format = chosen; link.value = driveUrl; status.textContent = tr("community.drive.fileSent"); paintFile();
         } catch (error) { status.textContent = communityErrorText(error); }
         finally { busy(false); }

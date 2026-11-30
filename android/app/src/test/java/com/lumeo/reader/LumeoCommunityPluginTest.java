@@ -9,6 +9,7 @@ public class LumeoCommunityPluginTest {
     @Test public void onlyListedCommunityRoutesReachTheServer() {
         assertEquals("/community/feed", LumeoCommunityPlugin.path("/feed"));
         assertEquals("/community/mod/review", LumeoCommunityPlugin.path("/mod/review"));
+        assertEquals("/community/work/open", LumeoCommunityPlugin.path("/work/open"));
         assertNull(LumeoCommunityPlugin.path(null));
         assertNull(LumeoCommunityPlugin.path(""));
         assertNull(LumeoCommunityPlugin.path("/../premium/verify"));

@@ -20,7 +20,7 @@ export class LumeoCommunity {
   private profile: Promise<{ author: AuthorProfile | null; moderator: boolean }> | null = null;
 
   public constructor(public readonly api: CommunityApi, public readonly viewer: CommunityViewer,
-    private readonly links: StorageAdapter = new StorageService("community"), public readonly drive: AuthorDrive = new AuthorDrive()) {}
+    private readonly links: StorageAdapter = new StorageService("community"), public readonly drive: AuthorDrive | null = null) {}
 
   /** The person's author profile and role (asked once, refreshed after a change). */
   public me(refresh = false): Promise<{ author: AuthorProfile | null; moderator: boolean }> {
@@ -30,7 +30,10 @@ export class LumeoCommunity {
 
   /** True when the server is not reachable or not deployed yet: the screens show "em breve". */
   public static closed(error: unknown): boolean {
-    return error instanceof CommunityError && (error.status === "UNAVAILABLE" || (error.status === "NOT_FOUND" && /UNKNOWN_ROUTE|NOT_CONFIGURED|NOT_FOUND|SERVER/i.test(error.detail)));
+    // A 404 about a work, an author, a comment... is an answer of a running server; any other 404
+    // (the function not deployed: "Requested function was not found", an unknown route) means closed.
+    const missingThing = ["WORK", "AUTHOR", "COMMENT", "REPORT", "PARENT", "TARGET"].includes(error instanceof CommunityError ? error.detail : "");
+    return error instanceof CommunityError && (error.status === "UNAVAILABLE" || (error.status === "NOT_FOUND" && !missingThing));
   }
 
   /** The published work made from a Studio project (kept on this device, per account). */
@@ -46,13 +49,22 @@ export class LumeoCommunity {
   }
 
   /** The work recommended with Lumeo's official link: the only link that leaves the app. */
-  public shareMessage(work: Pick<CommunityWork, "title" | "authorName">): string {
+  public shareMessage(work: Pick<CommunityWork, "id" | "title" | "authorName">, publicBase: string | null = LumeoCommunity.publicBase()): string {
     const clean = (value: string): string => value.replace(/[a-z]+:\/\//gi, "").replace(/\s+/g, " ").trim().slice(0, 120);
-    return `${I18nManager.shared.t("community.share.message", { title: clean(work.title), author: clean(work.authorName) })} ${LUMEO_PLAY_URL}`;
+    const names = { title: clean(work.title), author: clean(work.authorName) };
+    // The Lumeo Web shares the work's own public page; the Android app only ever lets out the Play link (LumeoSharePlugin).
+    if (publicBase && !(Capacitor.getPlatform() === "android")) return `${I18nManager.shared.t("community.share.messageWeb", names)} ${publicBase}/obra/${encodeURIComponent(work.id)}`;
+    return `${I18nManager.shared.t("community.share.message", names)} ${LUMEO_PLAY_URL}`;
+  }
+
+  /** The Lumeo Web's public address (VITE_LUMEO_PUBLIC_URL), https only; null until a domain is set. */
+  public static publicBase(value: unknown = import.meta.env?.VITE_LUMEO_PUBLIC_URL): string | null {
+    if (typeof value !== "string") return null;
+    try { const url = new URL(value.trim()); return url.protocol === "https:" && !url.search && !url.hash ? url.origin : null; } catch { return null; }
   }
 
   /** The system share sheet on Android; the browser's sheet or the clipboard elsewhere. */
-  public async share(work: Pick<CommunityWork, "title" | "authorName">): Promise<ShareOutcome> {
+  public async share(work: Pick<CommunityWork, "id" | "title" | "authorName">): Promise<ShareOutcome> {
     const text = this.shareMessage(work), title = I18nManager.shared.t("community.share");
     if (typeof window !== "undefined" && Capacitor.getPlatform() === "android" && Capacitor.isPluginAvailable("LumeoShare")) {
       try { await NativeShare.share({ text, title }); return "opened"; } catch { return "failed"; }

@@ -1,6 +1,6 @@
 # Comunidade Lumeo: moderação automática no servidor
 
-**Estado:** proposta de arquitetura. Este documento vem antes de qualquer código, como pedido. Nada foi implementado, publicado ou aplicado em produção.
+**Estado:** a **Fase 1 está implementada** (inspeção dos arquivos, regras, fila, re-verificação e "Ler" com verificação). Veja [LUMEO_WEB.md, etapa 6](LUMEO_WEB.md#etapa-6-moderação-automática-fase-1-nunca-publica-sozinha). Nada foi aplicado em produção nem implantado. Os classificadores de contexto, imagem e OCR ainda não foram instalados.
 
 **Objetivo:** analisar livros e HQs publicados a partir do Google Drive antes da revisão humana: texto, imagens, balões (por OCR), capa e sinopse. Cada obra recebe uma classificação com motivos registrados, sem contratar APIs pagas de IA e sem guardar cópias das obras.
 

@@ -45,7 +45,12 @@ export class ModerationView extends BaseView {
     const open = button("button button--secondary", tr("community.mod.openFile"), () => { if (work.driveUrl) window.open(work.driveUrl, "_blank", "noopener,noreferrer"); });
     open.disabled = !work.driveUrl;
     actions.append(open, button("button button--danger", tr("community.mod.reject"), () => void decide("reject")()), button("button button--primary", tr("community.mod.approve"), () => void decide("approve")()));
-    card.append(cover(work, "community-cover community-mod-card__cover"), info, labelled(tr("community.mod.note"), note), line, actions);
+    const auto = (work as { auto?: { verdict: "approved" | "pending" | "rejected"; risk: number; reasons: readonly { code: string; severity: string; where?: string }[] } | null }).auto;
+    const review = el("div", "community-mod-card__auto");
+    review.dataset.risk = auto ? auto.risk >= 70 ? "high" : auto.risk >= 30 ? "medium" : "low" : "none";
+    review.append(el("strong", undefined, auto ? tr("community.mod.auto", { verdict: tr(`community.mod.verdict.${auto.verdict}` as TranslationKey), risk: auto.risk }) : tr("community.mod.autoNone")));
+    if (auto?.reasons.length) { const list = el("ul"); auto.reasons.filter(reason => reason.severity !== "info").slice(0, 8).forEach(reason => list.append(el("li", undefined, `${reason.code}${reason.where ? ` · ${reason.where}` : ""}`))); review.append(list); }
+    card.append(cover(work, "community-cover community-mod-card__cover"), info, review, labelled(tr("community.mod.note"), note), line, actions);
     return card;
   }
 

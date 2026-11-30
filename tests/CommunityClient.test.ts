@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { AuthorDrive, AuthorDriveFailure, DRIVE_FILE_SCOPE, driveImageUrl, parseWorkLink } from "../src/community/AuthorDrive";
+import { DriveConnectionStore } from "../src/drive/DriveAccounts";
+import { DriveConnectionService } from "../src/drive/DriveConnectionService";
+import { FakeDrive } from "./support/FakeDrive";
 import { CommunityError } from "../src/community/CommunityTypes";
 import { LumeoCommunity } from "../src/community/LumeoCommunity";
 import { PreviewCommunityApi } from "../src/community/PreviewCommunityApi";
@@ -27,25 +30,18 @@ class MemoryStorage implements StorageAdapter {
 describe("Comunidade: obras no Google Drive do autor", () => {
   it("só a permissão drive.file (arquivos criados pelo app), pedida só quando o autor exporta", () => {
     assert.equal(DRIVE_FILE_SCOPE, "https://www.googleapis.com/auth/drive.file");
-    assert.doesNotMatch(read("src/community/AuthorDrive.ts"), /auth\/drive"|drive\.readonly|supabase|storage\.from/i);
+    assert.doesNotMatch(read("src/community/AuthorDrive.ts") + read("src/drive/AuthorDriveWorkspace.ts"), /auth\/drive"|drive\.readonly|supabase|storage\.from/i);
   });
 
-  it("envia o arquivo para a pasta Lumeo do autor e compartilha como leitor com quem tem o link", async () => {
-    const calls: { url: string; method: string; body?: string }[] = [];
-    const fake = (async (url: string, init: RequestInit = {}) => {
-      calls.push({ url, method: init.method ?? "GET", body: typeof init.body === "string" ? init.body : undefined });
-      if (url.includes("/files?q=")) return new Response(JSON.stringify({ files: [] }));
-      if (url.endsWith("/files?fields=id")) return new Response(JSON.stringify({ id: "pasta1" }));
-      if (url.includes("uploadType=resumable")) return new Response(null, { status: 200, headers: { location: "https://upload.example/session" } });
-      if (url === "https://upload.example/session") return new Response(JSON.stringify({ id: "1AbCdEfGhIjKlMnOp" }));
-      if (url.includes("/permissions")) return new Response("{}");
-      return new Response("", { status: 404 });
-    }) as unknown as typeof fetch;
-    const upload = await new AuthorDrive(async () => "token", fake).publish("A-Torre.pdf", "application/pdf", new Uint8Array([1, 2, 3]));
-    assert.deepEqual(upload, { fileId: "1AbCdEfGhIjKlMnOp", viewUrl: "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view" });
-    assert.match(String(calls.find(call => call.url.includes("resumable"))?.body), /"parents":\["pasta1"\]/);
-    assert.equal(calls.find(call => call.url.includes("/permissions"))?.body, JSON.stringify({ role: "reader", type: "anyone" }));
-    await assert.rejects(new AuthorDrive(async () => { throw new Error("no"); }, fake).publish("x.pdf", "application/pdf", new Uint8Array()), (error: AuthorDriveFailure) => error.code === "DRIVE_DENIED");
+  it("envia o arquivo para 'Lumeo — Meu Feed' do autor e compartilha só o arquivo, como leitor (Drive simulado)", async () => {
+    const drive = new FakeDrive(), store = new DriveConnectionStore(new MemoryStorage());
+    const service = new DriveConnectionService(store, { token: async () => "token-1", revoke: async () => undefined }, drive.fetch);
+    const upload = await new AuthorDrive(service).publish("A-Torre.pdf", "application/pdf", new Uint8Array([1, 2, 3]), { folder: "publicBooks", role: "workFile" });
+    assert.equal(upload.viewUrl, `https://drive.google.com/file/d/${upload.fileId}/view`);
+    const shared = [...drive.files.values()].filter(file => file.shared);
+    assert.deepEqual(shared.map(file => file.name), ["A-Torre.pdf"]);
+    const denied = new AuthorDrive(new DriveConnectionService(new DriveConnectionStore(new MemoryStorage()), { token: async () => { throw new Error("no"); }, revoke: async () => undefined }, drive.fetch));
+    await assert.rejects(denied.publish("x.pdf", "application/pdf", new Uint8Array([1]), { folder: "publicBooks", role: "workFile" }), (error: AuthorDriveFailure) => error.code === "DRIVE_DENIED");
   });
 
   it("links colados: arquivo ou pasta do Drive; qualquer outro é recusado", () => {

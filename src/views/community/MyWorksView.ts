@@ -1,10 +1,12 @@
 import type { CommunityWork, WorkKind } from "../../community/CommunityTypes";
+import { reviewNoteText } from "./CommunityDom";
 import { LumeoCommunity } from "../../community/LumeoCommunity";
 import type { StudioProjectSummary } from "../../studio/persistence/StudioProjectRepository";
 import type { LumeoStudio } from "../../studio/LumeoStudio";
 import { BaseView } from "../BaseView";
 import { shortDate } from "../studio/StudioDom";
 import { openAuthorProfileDialog } from "./AuthorProfileDialog";
+import { DriveAccountsPanel } from "./DriveAccountsPanel";
 import { avatar, button, communityErrorText, el, statusChip, statusLine, tr, type CommunityNavigation } from "./CommunityDom";
 import { openPublishDialog } from "./PublishDialog";
 
@@ -27,7 +29,9 @@ export class MyWorksView extends BaseView {
     const tabs = el("nav", "community-tabs"); tabs.setAttribute("aria-label", tr("community.myWorks"));
     const list = el("div", "community-mine__list"), blocks = el("section", "community-mine__blocks");
     const actions = el("div", "community-view__shortcuts");
-    root.append(back, head, profile, tabs, actions, status, list, blocks);
+    // Where the works are stored: the author's own Google Drive accounts (only where Drive can be authorized).
+    const storage = this.community.drive ? new DriveAccountsPanel(this.community.drive.connections).render() : null;
+    root.append(back, head, profile, ...(storage ? [storage] : []), tabs, actions, status, list, blocks);
 
     let works: CommunityWork[] = [], projects: StudioProjectSummary[] = [], closed = false;
     const paintTabs = (): void => tabs.replaceChildren(...(["book", "comic"] as const).map(kind => {
@@ -112,7 +116,7 @@ export class MyWorksView extends BaseView {
     info.append(el("strong", "community-mine__title", title), el("span", "community-dialog__help", date));
     const state = el("div", "community-mine__state");
     state.append(work ? statusChip(work.status) : el("span", "community-chip", tr("community.mine.notPublished")));
-    if (work?.reviewNote && work.status === "rejected") state.append(el("span", "community-dialog__help", tr("community.reviewNote", { note: work.reviewNote })));
+    if (work?.reviewNote && work.status === "rejected") state.append(el("span", "community-dialog__help", tr("community.reviewNote", { note: reviewNoteText(work.reviewNote) })));
     const actions = el("div", "community-mine__actions"); actions.append(...buttons);
     row.append(info, state, actions);
     return row;

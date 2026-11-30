@@ -1,5 +1,7 @@
 # Estúdio Lumeo: editor de HQs e editor de livros
 
+> **Atualização (Lumeo Web, etapa 4):** as HQs e as capas agora são editadas no **editor visual** (Konva, página por página), e o PDF de livro sai com **texto selecionável** (pdf-lib). Detalhes em [LUMEO_WEB.md](LUMEO_WEB.md#etapa-4-estúdio-visual-konva-e-pdf-lib). O que segue descreve a base sobre a qual ele foi construído.
+
 O Estúdio é a área de **criação** do Lumeo. Nele o autor escreve livros e monta HQs no próprio celular: importa imagens, monta páginas, faz a capa e exporta em **PDF, EPUB ou CBZ**. Depois pode publicar a obra na [Comunidade Lumeo](COMMUNITY.md).
 
 > **Sem IA paga.** A integração com ChatGPT/Claude foi removida. O Estúdio não chama nenhuma API de IA e não guarda nenhuma chave. O teste `tests/Studio.test.ts` falha se uma chamada desse tipo voltar ao código.
@@ -111,3 +113,7 @@ android/.../LumeoStudioFilesPlugin.java   Grava o arquivo em cache/studio-export
   - nomes de arquivo, isolamento por conta e os 4 idiomas.
 - **`android/.../LumeoCommunityPluginTest.java`**: o plugin de arquivos só aceita PDF, EPUB e CBZ com nomes seguros.
 - **`npm run test:i18n-layout`**: telas `studio`, `studioBook` e `studioComic` nos 4 idiomas, nos temas claro e escuro, em celular, celular pequeno e tablet.
+
+## Projetos privados no Google Drive
+
+Os projetos do Estúdio podem ficar também na pasta **"Projetos privados"** do Google Drive do autor (Lumeo — Meu Feed), para começar no computador e continuar no celular: `src/studio/sync/StudioDriveSync.ts` (sincronização e conflitos) e `StudioCloud.ts` (conta padrão do Drive). Cada projeto é uma pasta com `projeto.json` e as imagens; nada é compartilhado e nada vai para o Supabase. Editado nos dois aparelhos, a outra versão vira uma cópia: nada se perde. Detalhes em [LUMEO_WEB.md](LUMEO_WEB.md), Etapa 7.

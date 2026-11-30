@@ -116,3 +116,20 @@
   .community-mine__row { grid-template-columns: minmax(0, 1fr); }
   .community-mine__state { justify-items: start; }
 }
+
+/* "Armazenamento no Google Drive": the author's connected Drive accounts and their space. */
+.community-drive { display: grid; gap: .6rem; padding: .9rem; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); }
+.community-drive > .button { justify-self: start; }
+.community-drive__account { display: grid; gap: .4rem; padding: .7rem 0; border-top: 1px solid var(--color-border); }
+.community-drive__head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; min-width: 0; }
+.community-drive__email { min-width: 0; overflow-wrap: anywhere; }
+.community-drive__meter { height: .5rem; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--color-text) 10%, var(--color-surface)); }
+.community-drive__fill { display: block; height: 100%; border-radius: inherit; background: var(--color-primary); }
+
+/* Moderation: the automatic check's verdict and reasons (riskiest works first). */
+.community-chip[data-status="unavailable"] { color: #7a4d00; background: #fdeccb; }
+.community-mod-card__auto { display: grid; gap: .3rem; padding: .55rem .7rem; border-left: 4px solid var(--color-border); border-radius: .3rem; background: color-mix(in srgb, var(--color-text) 4%, var(--color-surface)); font-size: .86rem; overflow-wrap: anywhere; }
+.community-mod-card__auto ul { margin: 0; padding-left: 1.1rem; color: var(--color-muted); }
+.community-mod-card__auto[data-risk="high"] { border-left-color: #b3264b; }
+.community-mod-card__auto[data-risk="medium"] { border-left-color: #c58a00; }
+.community-mod-card__auto[data-risk="low"] { border-left-color: #2f8a5b; }

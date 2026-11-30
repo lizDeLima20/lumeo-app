@@ -63,7 +63,9 @@ create table community.works (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
-create index works_feed on community.works (status, published_at desc) where status = 'published';
+-- The feed pages by (published_at, id): a keyset cursor that stays fast with millions of works.
+create index works_feed on community.works (published_at desc, id desc) where status = 'published';
+create index works_feed_kind on community.works (kind, published_at desc, id desc) where status = 'published';
 create index works_author on community.works (author_uid, updated_at desc);
 create index works_pending on community.works (submitted_at) where status = 'pending';
 

@@ -12,7 +12,7 @@
         { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=(), payment=()" },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; connect-src 'self' https://rasonfawfsvyfhjkinbp.supabase.co https://accounts.google.com https://www.googleapis.com https://graph.microsoft.com https://login.microsoftonline.com https://api.dictionaryapi.dev https://api.mymemory.translated.net https://www.google.com; img-src 'self' https: blob: data:; worker-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client https://apis.google.com; frame-src https://login.microsoftonline.com https://login.live.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+          "value": "default-src 'self'; connect-src 'self' https://rasonfawfsvyfhjkinbp.supabase.co https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://accounts.google.com https://www.googleapis.com https://graph.microsoft.com https://login.microsoftonline.com https://api.dictionaryapi.dev https://api.mymemory.translated.net https://www.google.com; img-src 'self' https: blob: data:; worker-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client https://apis.google.com; frame-src https://*.firebaseapp.com https://login.microsoftonline.com https://login.live.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
         }
       ]
     },
@@ -29,6 +29,8 @@
     }
   },
   "rewrites": [
+    { "source": "/obra/:id", "destination": "/api/share?type=work&id=:id" },
+    { "source": "/autor/:id", "destination": "/api/share?type=author&id=:id" },
     { "source": "/excluir-conta", "destination": "/excluir-conta.html" },
     { "source": "/excluir-conta/", "destination": "/excluir-conta.html" },
     { "source": "/delete-account", "destination": "/delete-account.html" },

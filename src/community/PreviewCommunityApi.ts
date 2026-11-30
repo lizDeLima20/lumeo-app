@@ -75,6 +75,8 @@ export class PreviewCommunityApi implements CommunityApi {
     return this.view(work);
   }
 
+  public async open(id: string) { const work = await this.work(id); if (work.status !== "published" || !work.driveUrl) throw new CommunityError("FAILED_PRECONDITION", "NOT_READABLE"); return work.driveUrl; }
+
   public async mine() { return [...this.works.values()].filter(work => work.authorUid === this.uid).map(work => this.view(work)); }
 
   public async saveWork(draft: WorkDraft) {

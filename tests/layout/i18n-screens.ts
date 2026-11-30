@@ -25,8 +25,10 @@ import { DialogRewardPrompts } from "../../src/views/RewardPrompts";
 import { covers } from "./fixtures";
 import { HomeView } from "../../src/views/HomeView";
 import { StudioView } from "../../src/views/studio/StudioView";
+import type { StudioCloud } from "../../src/studio/sync/StudioCloud";
 import { LumeoStudio } from "../../src/studio/LumeoStudio";
 import { MemoryStudioImageStore } from "../../src/studio/media/StudioImageStore";
+import { VisualStore } from "../../src/studio/visual/VisualStore";
 import { PreviewCommunityApi } from "../../src/community/PreviewCommunityApi";
 import { LumeoCommunity } from "../../src/community/LumeoCommunity";
 import { CommunityView } from "../../src/views/community/CommunityView";
@@ -35,6 +37,10 @@ import { CommunityAuthorView } from "../../src/views/community/CommunityAuthorVi
 import { MyWorksView } from "../../src/views/community/MyWorksView";
 import { ModerationView } from "../../src/views/community/ModerationView";
 import { openPublishDialog } from "../../src/views/community/PublishDialog";
+import { DriveAccountsPanel } from "../../src/views/community/DriveAccountsPanel";
+import { DriveConnectionService } from "../../src/drive/DriveConnectionService";
+import { DriveConnectionStore } from "../../src/drive/DriveAccounts";
+import { FakeDrive } from "../support/FakeDrive";
 import { StudioProjectRepository } from "../../src/studio/persistence/StudioProjectRepository";
 import { BookProject } from "../../src/studio/domain/BookProject";
 import { ComicPageLayout, ComicProject } from "../../src/studio/domain/ComicProject";
@@ -113,11 +119,11 @@ switch (screen) {
   case "rewardDownload": void new DialogRewardPrompts(() => undefined, () => undefined).offerVideo("download", { premium: false }); break;
   case "rewardLink": void new DialogRewardPrompts(() => undefined, () => undefined).offerVideo("link", { premium: false, linksLeft: 4, linkLimit: 6 }); break;
   case "home": new HomeView(library(), "Leitor Lumeo", () => undefined, () => undefined, () => undefined, { open: () => undefined, mine: () => undefined }).mount(app); break;
-  case "studio": case "studioBook": case "studioComic":
+  case "studio": case "studioBook": case "studioComic": case "studioCover":
   case "community": case "communityWork": case "communityAuthor": case "myWorks": case "moderation": case "publish": {
     // In memory: the simulated projects and Community never touch this browser's storage or any server.
     const memory = () => { const values = new Map<string, unknown>(); return { load: async <T>(key: string) => (values.get(key) as T | undefined) ?? null, save: async <T>(key: string, value: T) => { values.set(key, value); }, remove: async (key: string) => { values.delete(key); } }; };
-    const studio = new LumeoStudio("layout", { projects: new StudioProjectRepository(memory()), images: new MemoryStudioImageStore() });
+    const studio = new LumeoStudio("layout", { projects: new StudioProjectRepository(memory()), images: new MemoryStudioImageStore(), visual: new VisualStore(memory()) });
     const long = "Lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor";
     const book = BookProject.create(long); book.editChapter(book.chapterAt(0).id, { title: long, body: "Lorem ipsum dolor sit amet. ".repeat(40) }); book.addChapter(); book.setAuthorName("Leitor Lumeo");
     const comic = ComicProject.create(long), page = comic.pageAt(0); comic.changeLayout(page.id, ComicPageLayout.HERO);
@@ -134,13 +140,27 @@ switch (screen) {
     if (screen === "myWorks" || screen === "publish") await api.saveProfile({ penName: "Leitor Lumeo", bio: long, photoUrl: null, photoSource: "none" });
     const nav = { feed: () => undefined, work: () => undefined, author: () => undefined, myWorks: () => undefined, moderation: () => undefined, studio: () => undefined };
     const id = screen === "studioBook" ? book.id : screen === "studioComic" ? comic.id : null;
-    if (screen.startsWith("studio")) new StudioView(studio, id, { home: () => undefined, open: () => undefined }).mount(app);
+    // The hub's "Projetos no Google Drive" box, with its longest messages (a long account, copies and failures).
+    const account = "autor.com.um.nome.muito.comprido.de.conta@gmail.com";
+    const cloud = { account: async () => account, sync: async () => ({ pushed: 12, pulled: 34, copies: 2, trashed: 0, detached: 0, failed: 3, account }) } as unknown as StudioCloud;
+    if (screen.startsWith("studio")) new StudioView(studio, screen === "studioCover" ? book.id : id, { home: () => undefined, open: () => undefined }, screen === "studio" ? cloud : null).mount(app);
+    if (screen === "studioCover") setTimeout(() => document.querySelector<HTMLButtonElement>(".studio-cover__edit")?.click(), 150);
     if (screen === "community") new CommunityView(community, nav).mount(app);
     if (screen === "communityWork") new CommunityWorkView(community, first.id, nav).mount(app);
     if (screen === "communityAuthor") new CommunityAuthorView(community, "author-1", nav).mount(app);
     if (screen === "myWorks") new MyWorksView(community, studio, nav).mount(app);
     if (screen === "moderation") new ModerationView(community, nav).mount(app);
     if (screen === "publish") { new MyWorksView(community, studio, nav).mount(app); void openPublishDialog(community, studio, { kind: "comic", project: comic, work: null }); }
+    break;
+  }
+  case "driveAccounts": {
+    // Two connected Drive accounts (simulated Drive): one nearly full and default, one whose authorization expired.
+    const values = new Map<string, unknown>(), store = new DriveConnectionStore({ load: async <T>(key: string) => (values.get(key) as T | undefined) ?? null, save: async <T>(key: string, value: T) => { values.set(key, value); }, remove: async (key: string) => { values.delete(key); } });
+    const drive = new FakeDrive(); drive.user = { emailAddress: "nome.muito.comprido.de.autora.independente@exemplo-de-dominio.com.br", permissionId: "p1" }; drive.quota = { limit: 15 * 1024 ** 3, usage: 14.2 * 1024 ** 3 };
+    await store.save({ id: "c1", email: drive.user.emailAddress, permissionId: "p1", feedRootId: "r", status: "ok", quota: null, isDefault: true });
+    await store.save({ id: "c2", email: "segunda.conta@gmail.com", permissionId: "p2", feedRootId: "r2", status: "reauthorize", quota: { limit: 15 * 1024 ** 3, usage: 2 * 1024 ** 3, checkedAt: new Date().toISOString() } });
+    const service = new DriveConnectionService(store, { token: async account => account === "segunda.conta@gmail.com" ? Promise.reject(new Error("expired")) : "token-1", revoke: async () => undefined }, drive.fetch);
+    const section = document.createElement("section"); section.className = "community-view"; section.append(new DriveAccountsPanel(service).render()); app.append(section);
     break;
   }
   case "rewardLimit": void new DialogRewardPrompts(() => undefined, () => undefined).limitReached({ premium: false, linkLimit: 6 }); break;

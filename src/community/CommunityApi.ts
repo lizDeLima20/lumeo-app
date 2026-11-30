@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
+import { LumeoServerHttp, LumeoServerError } from "../platform/LumeoServerHttp";
 import {
   CommunityError, type AuthorPage, type AuthorProfile, type CommunityComment, type CommunityWork, type Feed, type FeedQuery,
   type ModerationQueue, type ReportReason, type WorkDraft,
@@ -13,6 +14,8 @@ export interface CommunityApi {
   feed(query: FeedQuery): Promise<Feed>;
   work(id: string): Promise<CommunityWork>;
   mine(): Promise<CommunityWork[]>;
+  /** "Ler": the link of a published work whose file is still the approved one. */
+  open(id: string): Promise<string>;
   saveWork(draft: WorkDraft): Promise<CommunityWork>;
   submit(id: string): Promise<CommunityWork>;
   withdraw(id: string): Promise<CommunityWork>;
@@ -35,16 +38,16 @@ interface CommunityPlugin { call(options: { route: string; data: Record<string, 
 const NativeCommunity = registerPlugin<CommunityPlugin>("LumeoCommunity");
 
 /**
- * The Community server through the app's native side (LumeoCommunityPlugin), which adds the
- * account's Firebase sign-in, exactly as the Premium and rewards calls do. The app carries no key:
- * the server's address is public and the server checks the sign-in. Until the server is deployed,
- * every call fails as NOT_FOUND/UNAVAILABLE and the screens say the Community is not open yet.
+ * The Community server (Edge Function "community"), the same routes and answers on every
+ * platform; only how a request travels changes (NativeCommunityApi, HttpCommunityApi). The app
+ * carries no key: the address is public and the server checks the Firebase sign-in. Until the
+ * server is deployed, every call fails as NOT_FOUND/UNAVAILABLE and the screens say "em breve".
  */
-export class NativeCommunityApi implements CommunityApi {
-  public static get available(): boolean { return Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android" && Capacitor.isPluginAvailable("LumeoCommunity"); }
+export abstract class ServerCommunityApi implements CommunityApi {
+  protected abstract send(route: string, data: Record<string, unknown>): Promise<unknown>;
 
-  private async call<T>(route: string, data: Record<string, unknown> = {}): Promise<T> {
-    try { return await NativeCommunity.call({ route, data }) as T; }
+  protected async call<T>(route: string, data: Record<string, unknown> = {}): Promise<T> {
+    try { return await this.send(route, data) as T; }
     catch (error) {
       const code = (error as { code?: unknown })?.code, message = error instanceof Error ? error.message : "";
       throw new CommunityError(typeof code === "string" && /^[A-Z_]{3,40}$/.test(code) ? code : "UNAVAILABLE", message || "UNAVAILABLE");
@@ -57,6 +60,7 @@ export class NativeCommunityApi implements CommunityApi {
   public feed(query: FeedQuery) { return this.call<Feed>("/feed", { ...query }); }
   public async work(id: string) { return (await this.call<{ work: CommunityWork }>("/work", { id })).work; }
   public async mine() { return (await this.call<{ works: CommunityWork[] }>("/mine")).works; }
+  public async open(id: string) { return (await this.call<{ driveUrl: string }>("/work/open", { id })).driveUrl; }
   public async saveWork(draft: WorkDraft) { return (await this.call<{ work: CommunityWork }>("/work/save", { ...draft })).work; }
   public async submit(id: string) { return (await this.call<{ work: CommunityWork }>("/work/submit", { id })).work; }
   public async withdraw(id: string) { return (await this.call<{ work: CommunityWork }>("/work/withdraw", { id })).work; }
@@ -75,6 +79,22 @@ export class NativeCommunityApi implements CommunityApi {
   public async suspend(uid: string, suspended: boolean, note: string) { await this.call("/mod/suspend", { uid, suspended, note }); }
 }
 
+/** Android: through LumeoCommunityPlugin, which adds the Firebase token natively (LumeoServer.java). */
+export class NativeCommunityApi extends ServerCommunityApi {
+  public static get available(): boolean { return Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android" && Capacitor.isPluginAvailable("LumeoCommunity"); }
+  protected send(route: string, data: Record<string, unknown>): Promise<unknown> { return NativeCommunity.call({ route, data }); }
+}
+
+/** The Lumeo Web: HTTPS with the Firebase ID token of the signed-in account (LumeoServerHttp). */
+export class HttpCommunityApi extends ServerCommunityApi {
+  public constructor(private readonly server: LumeoServerHttp) { super(); }
+  protected send(route: string, data: Record<string, unknown>): Promise<unknown> {
+    return this.server.call(`/community${route}`, data).catch((error: unknown) => {
+      throw error instanceof LumeoServerError ? Object.assign(new Error(error.message), { code: error.code }) : error;
+    });
+  }
+}
+
 /** Where the Community is not available (a browser build without the server): every call says so. */
 export class UnavailableCommunityApi implements CommunityApi {
   private fail(): never { throw new CommunityError("UNAVAILABLE", "NOT_CONFIGURED"); }
@@ -84,6 +104,7 @@ export class UnavailableCommunityApi implements CommunityApi {
   public async feed() { return this.fail(); }
   public async work() { return this.fail(); }
   public async mine() { return this.fail(); }
+  public async open() { return this.fail(); }
   public async saveWork() { return this.fail(); }
   public async submit() { return this.fail(); }
   public async withdraw() { return this.fail(); }

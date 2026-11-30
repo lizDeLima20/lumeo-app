@@ -196,3 +196,21 @@ describe("Comunidade: denúncia, bloqueio e moderação", () => {
     assert.doesNotMatch(code, /create policy|storage\.|grant /i, "nenhuma política pública, nenhum grant e nada no Storage");
   });
 });
+
+describe("Comunidade: escala do feed", () => {
+  it("cursor composto: obras publicadas no mesmo instante nunca somem nem repetem entre páginas", async () => {
+    const { ok, profile, sql } = await world();
+    await profile("ana");
+    await sql.query(`insert into community.works (author_uid, kind, title, synopsis, genre, status, published_at)
+      select 'ana', 'book', 'Obra ' || n, 'Sinopse longa o suficiente.', 'drama', 'published', '2026-12-01T10:00:00Z' from generate_series(1, 45) n`);
+    const seen = new Set<string>(); let before: string | null = null, pages = 0;
+    do {
+      const page = await ok("bia", "/feed", { limit: 20, ...(before ? { before } : {}) });
+      for (const work of page.works as { id: string }[]) { assert.equal(seen.has(work.id), false, "repetida"); seen.add(work.id); }
+      before = page.next; pages++;
+    } while (before && pages < 10);
+    assert.equal(seen.size, 45);
+    const plan = await sql.query<{ "QUERY PLAN": string }>("explain select id from community.works where status = 'published' order by published_at desc, id desc limit 20");
+    assert.ok(plan.length > 0);
+  });
+});

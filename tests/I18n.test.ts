@@ -110,6 +110,14 @@ describe("I18nManager", () => {
       "community.genre.romance", "community.home.explore", "community.mine.publish", "community.mod.dismiss", "community.mod.see", "community.mod.suspend",
       "community.mod.targetAuthor", "community.mod.targetWork", "community.openWork", "community.profile.edit", "community.publish.format", "community.report",
       "community.report.reason", "community.report.title", "community.status.published", "community.unblock",
+      "community.drive.disconnect", "community.drive.reconnect", "community.drive.space", "community.drive.spaceUnlimited",
+      // Estúdio visual: "Texto", "Duplicar", "Página", "Forma", "Elipse", "Grito" are the same in Spanish.
+      "studio.visual.content", "studio.visual.duplicate", "studio.visual.duplicatePage", "studio.visual.page", "studio.visual.shape",
+      "studio.visual.shape.ellipse", "studio.visual.shapeKind", "studio.visual.shout", "studio.visual.text",
+      // "Sincronizando…" is the same in Spanish.
+      "studio.sync.running",
+      // Moderação: "nada encontrado" is the same in Spanish.
+      "community.mod.verdict.approved",
       // Product name, and Spanish words identical to the Portuguese ones ("Restaurar compras", "Compras verificadas").
       "share.via.whatsapp", "ads.offer.continue", "share.sheet.cancel", "share.folder.confirmNo", "share.folder.confirmYes", "drawer.premium", "premium.title", "premium.annual", "premium.restore", "premium.restored", "ads.video.cancel",
       "google.title", "externalLibrary.title", "externalLibrary.settings", "externalLibrary.cancel", "externalLibrary.open",

@@ -78,9 +78,11 @@ const AUDIT = locale => `(() => {
   return { problems: [...new Set(out)], low: [...new Set(low)], foreign, text: text.slice(0, 1500) };
 })()`;
 
-const screens = ["home", "studio", "studioBook", "studioComic", "community", "communityWork", "communityAuthor", "myWorks", "moderation", "publish", "language", "premium", "noOffer", "paused", "active", "hotmart", "drawer", "shareInvite", "shareManual", "shareSheet", "shareSheetDevice", "shareSheetError", "shareSheetFolder", "shareSheetHow", "settings", "privacy", "library", "libraryEmpty", "import", "readerError", "comicError", "readerToolbar", "readerSettings"];
+const screens = ["home", "studio", "studioBook", "studioComic", "studioCover", "community", "communityWork", "communityAuthor", "myWorks", "moderation", "publish", "driveAccounts", "language", "premium", "noOffer", "paused", "active", "hotmart", "drawer", "shareInvite", "shareManual", "shareSheet", "shareSheetDevice", "shareSheetError", "shareSheetFolder", "shareSheetHow", "settings", "privacy", "library", "libraryEmpty", "import", "readerError", "comicError", "readerToolbar", "readerSettings"];
 const fixture = [["explore", "explore.html?sources=2"], ["explorePending", "explore.html?sources=2&fail=G01"], ["details", "details.html?case=normal"], ["audiobooks", "audiobooks.html?mode=playing"], ["audiobooksFull", "audiobooks.html?mode=playing&full=1"]];
 const locales = ["pt-BR", "pt-PT", "en-US", "es"], themes = ["light", "dark"], devices = [["phone", 360, 760], ["small", 320, 640], ["tablet", 800, 1200]];
+// LUMEO_I18N_DESKTOP=1 adds a computer screen (the Estúdio's three-column editor, the Lumeo Web).
+if (process.env.LUMEO_I18N_DESKTOP === "1") devices.push(["desktop", 1440, 900]);
 if (shots) mkdirSync(shots, { recursive: true });
 const report = {}; let done = 0;
 for (const locale of locales) for (const theme of themes) for (const [device, width, height] of devices) {

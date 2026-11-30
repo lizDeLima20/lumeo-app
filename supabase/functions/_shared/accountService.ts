@@ -5,9 +5,16 @@ import type { AdminUser, FirebaseAdmin } from "./firebaseAdmin.ts";
 import { bearer, type FirebaseUser, type TokenVerifier } from "./firebaseToken.ts";
 import { ApiError, body, consoleLog, failure, json, route, secretMatches, type Log } from "./http.ts";
 import { iso, lockAccount, millis, type Sql } from "./sql.ts";
+import { eraseCommunity } from "./communityService.ts";
+import { eraseLibrary } from "./librarySyncService.ts";
 
 /** The rewarded videos' tables (202611210001, 202611230001), each with its own fixed erase. */
 type Query = Pick<Sql, "query">;
+/** The synced library (202612010001) and the Community (202611290001): erased only where applied. */
+export const ACCOUNT_DATA_ERASES: ReadonlyArray<readonly [table: string, erase: (sql: Query, uid: string) => Promise<unknown>]> = [
+  ["library.items", eraseLibrary],
+  ["community.authors", eraseCommunity],
+];
 export const REWARD_ERASES: ReadonlyArray<readonly [table: string, erase: (sql: Query, uid: string) => Promise<unknown>]> = [
   ["premium.reward_tickets", (sql, uid) => sql.query("delete from premium.reward_tickets where uid = $1", [uid])],
   ["premium.reward_credits", (sql, uid) => sql.query("delete from premium.reward_credits where uid = $1", [uid])],
@@ -147,6 +154,10 @@ export class AccountService {
       // operational, never kept. Each table only if its migration is applied, so a deletion works
       // before the rewards migrations as well as after them.
       for (const [table, erase] of REWARD_ERASES) {
+        const [present] = await tx.query<{ found: string | null }>("select to_regclass($1)::text as found", [table]);
+        if (present?.found) await erase(tx, uid);
+      }
+      for (const [table, erase] of ACCOUNT_DATA_ERASES) {
         const [present] = await tx.query<{ found: string | null }>("select to_regclass($1)::text as found", [table]);
         if (present?.found) await erase(tx, uid);
       }

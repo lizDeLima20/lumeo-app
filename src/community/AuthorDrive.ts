@@ -1,16 +1,14 @@
 import { NativeGoogleDriveAuthorization } from "../services/NativeGoogleDriveAuthorization";
 import { GoogleDriveUrlParser } from "../importers/GoogleDriveUrlParser";
+import { DriveWorkspaceError, type FeedFolder } from "../drive/AuthorDriveWorkspace";
+import type { DriveConnectionService } from "../drive/DriveConnectionService";
+import { DriveAuthorizationError } from "../drive/DriveAccounts";
 
-/**
- * Only files this app creates in the author's Drive: Google's narrowest Drive permission. The
- * Lumeo never sees the rest of the author's Drive with it, and it is asked only when the author
- * chooses "Exportar para o meu Google Drive".
- */
-export const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+export { DRIVE_FILE_SCOPE } from "../drive/DriveAccounts";
 
-export interface DriveUpload { readonly fileId: string; readonly viewUrl: string }
+export interface DriveUpload { readonly fileId: string; readonly viewUrl: string; readonly md5: string | null; readonly version: string | null }
 
-export type AuthorDriveError = "DRIVE_NOT_AVAILABLE" | "DRIVE_DENIED" | "DRIVE_UPLOAD_FAILED" | "DRIVE_SHARE_FAILED" | "INVALID_DRIVE_LINK";
+export type AuthorDriveError = "DRIVE_NOT_AVAILABLE" | "DRIVE_DENIED" | "DRIVE_REAUTHORIZE" | "DRIVE_FULL" | "DRIVE_RATE_LIMITED" | "DRIVE_UPLOAD_FAILED" | "DRIVE_SHARE_FAILED" | "INVALID_DRIVE_LINK";
 export class AuthorDriveFailure extends Error {
   public constructor(public readonly code: AuthorDriveError) { super(code); this.name = "AuthorDriveFailure"; }
 }
@@ -28,54 +26,48 @@ export function driveImageUrl(fileId: string, width = 800): string {
   return `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w${width}`;
 }
 
+/** Where a published file goes in "Lumeo — Meu Feed", and what it is. */
+export interface Placement { readonly folder: FeedFolder; readonly role: "workFile" | "workCover" | "authorPhoto"; readonly replaceFileId?: string }
+
 /**
- * The works stay in the author's own Google Drive, never on Lumeo's servers: this sends an
- * exported file (or a cover) there, in a "Lumeo" folder, and makes it readable by whoever has the
- * link, so readers can open it. Each step happens only after the author confirmed it.
+ * Works, covers and the author's photo go to the author's own Google Drive ("Lumeo — Meu Feed",
+ * default connected account; the first time, Google's account picker connects one), shared as
+ * "anyone with the link: reader". Nothing goes to Lumeo's servers. Each step only after the author
+ * asked for it. Republishing replaces the same file, so the link never changes.
  */
 export class AuthorDrive {
-  private static readonly FOLDER = "Lumeo";
+  public constructor(public readonly connections: DriveConnectionService) {}
 
-  public constructor(private readonly token: () => Promise<string> = () => NativeGoogleDriveAuthorization.accessToken(DRIVE_FILE_SCOPE),
-    private readonly fetcher: typeof fetch = (...args) => fetch(...args)) {}
-
-  public static get available(): boolean { return NativeGoogleDriveAuthorization.available; }
-
-  /** Uploads `bytes` into the author's "Lumeo" folder and shares it as "anyone with the link can view". */
-  public async publish(name: string, mimeType: string, bytes: Uint8Array): Promise<DriveUpload> {
-    let token: string;
-    try { token = await this.token(); } catch { throw new AuthorDriveFailure("DRIVE_DENIED"); }
-    const folder = await this.folder(token);
-    const fileId = await this.upload(token, name, mimeType, bytes, folder);
-    const shared = await this.fetcher(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}/permissions?supportsAllDrives=true`, {
-      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ role: "reader", type: "anyone" }) });
-    if (!shared.ok) throw new AuthorDriveFailure("DRIVE_SHARE_FAILED");
-    return { fileId, viewUrl: `https://drive.google.com/file/d/${fileId}/view` };
+  /** Android always; a browser when the Lumeo Web has its Google OAuth client configured. */
+  public static get available(): boolean {
+    return NativeGoogleDriveAuthorization.available || Boolean((import.meta.env?.VITE_GOOGLE_CLIENT_ID as string | undefined)?.trim());
   }
 
-  /** The app's folder in the author's Drive (created once; drive.file sees only what the app made). */
-  private async folder(token: string): Promise<string> {
-    const query = encodeURIComponent(`name='${AuthorDrive.FOLDER}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
-    const found = await this.fetcher(`https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id)&spaces=drive`, { headers: { authorization: `Bearer ${token}` } });
-    if (found.ok) { const id = ((await found.json()) as { files?: { id?: string }[] }).files?.[0]?.id; if (id) return id; }
-    const created = await this.fetcher("https://www.googleapis.com/drive/v3/files?fields=id", {
-      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ name: AuthorDrive.FOLDER, mimeType: "application/vnd.google-apps.folder" }) });
-    const id = created.ok ? ((await created.json()) as { id?: string }).id : undefined;
-    if (!id) throw new AuthorDriveFailure("DRIVE_UPLOAD_FAILED");
-    return id;
+  public async publish(name: string, mimeType: string, bytes: Uint8Array, placement: Placement): Promise<DriveUpload> {
+    try {
+      let target = await this.connections.defaultWorkspace();
+      if (!target) { const connection = await this.connections.connect(); target = { connection, workspace: this.connections.workspace(connection) }; }
+      const options = { visibility: "public" as const, folder: placement.folder, labels: { lumeoRole: placement.role } };
+      let file;
+      try { file = await target.workspace.publish(name, mimeType, bytes, { ...options, ...(placement.replaceFileId ? { replaceFileId: placement.replaceFileId } : {}) }); }
+      catch (error) {
+        // A pasted link (not created by the Lumeo: drive.file cannot touch it) is not replaced: a new file is sent.
+        if (!placement.replaceFileId || !(error instanceof DriveWorkspaceError) || (error.code !== "DRIVE_NOT_FOUND" && error.code !== "DRIVE_DENIED")) throw error;
+        file = await target.workspace.publish(name, mimeType, bytes, options);
+      }
+      const used = target.connection;
+      void this.connections.refresh(used).catch(() => undefined);
+      return { fileId: file.id, viewUrl: file.viewUrl, md5: file.md5, version: file.version };
+    } catch (error) { throw AuthorDrive.failure(error); }
   }
 
-  /** A resumable upload: one request for the metadata, one with the bytes (any size the phone can hold). */
-  private async upload(token: string, name: string, mimeType: string, bytes: Uint8Array, parent: string): Promise<string> {
-    const start = await this.fetcher("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id", {
-      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json; charset=UTF-8", "x-upload-content-type": mimeType, "x-upload-content-length": String(bytes.length) },
-      body: JSON.stringify({ name, mimeType, parents: [parent] }) });
-    const session = start.ok ? start.headers.get("location") : null;
-    if (!session) throw new AuthorDriveFailure("DRIVE_UPLOAD_FAILED");
-    const sent = await this.fetcher(session, { method: "PUT", headers: { "content-type": mimeType }, body: bytes as BodyInit });
-    const id = sent.ok ? ((await sent.json()) as { id?: string }).id : undefined;
-    if (!id) throw new AuthorDriveFailure("DRIVE_UPLOAD_FAILED");
-    return id;
+  public static failure(error: unknown): AuthorDriveFailure {
+    if (error instanceof AuthorDriveFailure) return error;
+    if (error instanceof DriveAuthorizationError) return new AuthorDriveFailure(error.code === "DRIVE_NOT_AVAILABLE" ? "DRIVE_NOT_AVAILABLE" : "DRIVE_DENIED");
+    if (error instanceof DriveWorkspaceError) {
+      const map: Partial<Record<DriveWorkspaceError["code"], AuthorDriveError>> = { DRIVE_DENIED: "DRIVE_DENIED", DRIVE_REAUTHORIZE: "DRIVE_REAUTHORIZE", DRIVE_FULL: "DRIVE_FULL", DRIVE_RATE_LIMITED: "DRIVE_RATE_LIMITED" };
+      return new AuthorDriveFailure(map[error.code] ?? "DRIVE_UPLOAD_FAILED");
+    }
+    return new AuthorDriveFailure("DRIVE_UPLOAD_FAILED");
   }
 }

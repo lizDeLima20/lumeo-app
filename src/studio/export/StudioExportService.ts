@@ -4,6 +4,8 @@ import type { StudioProject } from "../domain/StudioProject";
 import type { RenderedImage, StudioRenderer } from "../render/StudioRenderer";
 import { CbzWriter, EpubWriter, type WorkInfo } from "./ArchiveWriters";
 import { PdfWriter } from "./PdfWriter";
+import type { SceneRenderer } from "../visual/SceneRenderer";
+import type { VisualStore } from "../visual/VisualStore";
 
 export type StudioExportFormat = "pdf" | "epub" | "cbz";
 
@@ -30,16 +32,19 @@ export function exportFileName(title: string, format: StudioExportFormat): strin
  * the cover, book pages for the PDF); the files from the writers. Nothing leaves the device here.
  */
 export class StudioExportService {
-  public constructor(private readonly renderer: StudioRenderer, private readonly labels: { untitled: string; chapter: (index: number) => string; language: string }) {}
+  /** `visual`: the page-by-page documents; when a project has one, its pages and cover are what is exported. */
+  public constructor(private readonly renderer: StudioRenderer, private readonly labels: { untitled: string; chapter: (index: number) => string; language: string },
+    private readonly visual: { store: VisualStore; scene: SceneRenderer } | null = null) {}
 
   public async export(project: StudioProject, format: StudioExportFormat, onProgress?: (done: number, total: number) => void): Promise<ExportedFile> {
     if (!exportFormats(project).includes(format)) throw new Error("FORMAT_NOT_AVAILABLE");
     const info: WorkInfo = { id: project.id, title: project.title.trim() || this.labels.untitled, author: project.authorName.trim() || "Lumeo",
       language: this.labels.language, modified: project.updatedAt };
-    const cover = await this.renderer.cover(project, { untitled: this.labels.untitled });
+    const visual = this.visual ? await this.visual.store.find(project.id).catch(() => null) : null;
+    const cover = visual && this.visual ? await this.visual.scene.page(visual.cover) : await this.renderer.cover(project, { untitled: this.labels.untitled });
     let bytes: Uint8Array;
     if (project instanceof ComicProject) {
-      const pages = await this.comicPages(project, onProgress);
+      const pages = visual && this.visual ? await this.visual.scene.pages(visual, onProgress) : await this.comicPages(project, onProgress);
       bytes = format === "cbz" ? new CbzWriter().write([cover, ...pages], info)
         : format === "epub" ? new EpubWriter().comic(pages, cover, info)
         : new PdfWriter().write([cover, ...pages].map(page => ({ jpeg: page.bytes, width: page.width, height: page.height })), info);
@@ -47,17 +52,17 @@ export class StudioExportService {
       const chapters = project.chapters.filter(chapter => chapter.title.trim() || chapter.body.trim())
         .map((chapter, index) => ({ title: chapter.title.trim() || this.labels.chapter(index), body: chapter.body }));
       if (format === "epub") bytes = new EpubWriter().book(chapters, cover, info);
-      else {
-        const pages = await this.renderer.bookPages(project, this.labels.chapter);
-        onProgress?.(pages.length, pages.length);
-        bytes = new PdfWriter().write([cover, ...pages].map(page => ({ jpeg: page.bytes, width: page.width, height: page.height })), info);
-      }
+      // A real text PDF (selectable, searchable, light), the cover as its first page.
+      else bytes = await new (await import("./BookPdfWriter")).BookPdfWriter().write(chapters, { jpeg: cover.bytes }, { title: info.title, author: info.author, language: info.language });
     } else throw new Error("UNKNOWN_PROJECT");
     return { name: exportFileName(info.title, format), mimeType: EXPORT_MIME[format], bytes };
   }
 
   /** The cover alone, as JPEG: what the Community shows (sent to the author's Drive). */
-  public cover(project: StudioProject): Promise<RenderedImage> { return this.renderer.cover(project, { untitled: this.labels.untitled }); }
+  public async cover(project: StudioProject): Promise<RenderedImage> {
+    const visual = this.visual ? await this.visual.store.find(project.id).catch(() => null) : null;
+    return visual && this.visual ? this.visual.scene.page(visual.cover) : this.renderer.cover(project, { untitled: this.labels.untitled });
+  }
 
   private async comicPages(comic: ComicProject, onProgress?: (done: number, total: number) => void): Promise<RenderedImage[]> {
     const pages = comic.pages.filter(page => !page.isBlank()), out: RenderedImage[] = [];

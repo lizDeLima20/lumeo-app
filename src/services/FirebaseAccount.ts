@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin, type Plugin } from "@capacitor/core";
+import { WebFirebaseAccount } from "./WebFirebaseAccount";
 
 export interface FirebaseAccountUser { uid: string; email: string | null; displayName: string | null; photoUrl: string | null; }
 export interface FirebaseAccountState { configured: boolean; user?: FirebaseAccountUser; deletionPending?: boolean; }
@@ -20,22 +21,30 @@ export class FirebaseAccountError extends Error {
 }
 
 /**
- * The Lumeo account on Android: Firebase Authentication signed in with Google. The session is
- * kept by Firebase on the device, so a signed-in reader opens straight to the library, even
- * offline. Only the Android app has it; elsewhere `required` is false and nothing changes.
+ * The Lumeo account: Firebase Authentication signed in with Google, the same project and UID on
+ * every platform. On Android the native plugin keeps the session (a signed-in reader opens straight
+ * to the library, even offline). In a browser, WebFirebaseAccount does it, only in a build with
+ * VITE_LUMEO_WEB_ACCOUNT=firebase; any other web build keeps its previous sign-in unchanged.
  */
 export class FirebaseAccount {
-  public static get required(): boolean {
+  /** The Android app. */
+  public static get native(): boolean {
     return typeof window !== "undefined" && Capacitor.getPlatform() === "android" && Capacitor.isPluginAvailable("FirebaseAccount");
   }
 
+  /** The Lumeo Web with the unified sign-in. */
+  public static get web(): boolean { return !FirebaseAccount.native && WebFirebaseAccount.enabled; }
+
+  public static get required(): boolean { return FirebaseAccount.native || FirebaseAccount.web; }
+
   public static async current(): Promise<FirebaseAccountState> {
-    return NativeFirebaseAccount.current();
+    return FirebaseAccount.native ? NativeFirebaseAccount.current() : WebFirebaseAccount.current();
   }
 
   /** Google's account picker, then Firebase. The first sign-in with an account creates it. */
   public static async signInWithGoogle(): Promise<FirebaseAccountUser> {
     try {
+      if (!FirebaseAccount.native) return await WebFirebaseAccount.signInWithGoogle();
       const state = await NativeFirebaseAccount.signInWithGoogle();
       if (!state.user) throw new FirebaseAccountError("FIREBASE_FAILED", "O Firebase não devolveu a conta.");
       return state.user;
@@ -49,11 +58,18 @@ export class FirebaseAccount {
   }
 
   public static async signOut(): Promise<void> {
-    await NativeFirebaseAccount.signOut();
+    if (FirebaseAccount.native) await NativeFirebaseAccount.signOut(); else await WebFirebaseAccount.signOut();
   }
 
-  /** Closes the Android app (after signing out): opening it again asks for a new sign-in. */
+  /** Closes the Android app (after signing out): opening it again asks for a new sign-in. In a
+   *  browser there is no app to close: the call fails and App reloads at the sign-in instead. */
   public static async closeApp(): Promise<void> {
     await NativeFirebaseAccount.closeApp();
+  }
+
+  /** The Firebase ID token for Lumeo's server, on the web only: on Android it never leaves the
+   *  native side (LumeoServer.java adds it to each request). */
+  public static async webIdToken(fresh = false): Promise<string | null> {
+    return FirebaseAccount.web ? WebFirebaseAccount.idToken(fresh) : null;
   }
 }

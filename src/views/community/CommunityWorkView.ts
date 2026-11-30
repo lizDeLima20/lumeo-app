@@ -1,5 +1,6 @@
 import type { CommunityComment, CommunityWork } from "../../community/CommunityTypes";
 import type { LumeoCommunity } from "../../community/LumeoCommunity";
+import { reviewNoteText } from "./CommunityDom";
 import { BaseView } from "../BaseView";
 import {
   aiLabel, avatar, button, communityErrorText, cover, el, genreLabel, kindLabel, labelled, relativeDate, statusChip, statusLine, tr, type CommunityNavigation,
@@ -35,13 +36,15 @@ export class CommunityWorkView extends BaseView {
     info.append(ai);
     if (work.mine) {
       const mine = el("div", "community-work__mine"); mine.append(statusChip(work.status));
-      if (work.reviewNote) mine.append(el("p", "community-work__note", tr("community.reviewNote", { note: work.reviewNote })));
+      if (work.reviewNote) mine.append(el("p", "community-work__note", tr("community.reviewNote", { note: reviewNoteText(work.reviewNote) })));
       info.append(mine);
     }
     head.append(cover(work, "community-cover community-work__cover"), info);
 
     const actions = el("div", "community-work__actions");
-    const read = button("button button--primary", tr("community.read"), () => { if (work.driveUrl) window.open(work.driveUrl, "_blank", "noopener,noreferrer"); });
+    // "Ler": the server first checks the file is still the one approved (a changed file goes back to review).
+    const read = button("button button--primary", tr("community.read"), () => void this.community.api.open(work.id)
+      .then(url => { window.open(url, "_blank", "noopener,noreferrer"); }, error => { note.textContent = communityErrorText(error); }));
     read.disabled = !work.driveUrl;
     let liked = work.liked, likes = work.likes;
     const like = button("button button--secondary community-like", "", () => void (async () => {

@@ -1,4 +1,4 @@
-import { driveImageUrl } from "../../community/AuthorDrive";
+import { AuthorDriveFailure, driveImageUrl } from "../../community/AuthorDrive";
 import type { AuthorProfile } from "../../community/CommunityTypes";
 import { LumeoCommunity } from "../../community/LumeoCommunity";
 import { STUDIO_IMAGE_TYPES } from "../../studio/media/StudioImageImporter";
@@ -28,7 +28,8 @@ export function openAuthorProfileDialog(community: LumeoCommunity, current: Auth
       if (!STUDIO_IMAGE_TYPES.includes(file.type) || file.size > 5 * 1024 * 1024) { status.textContent = tr("community.profile.photoInvalid"); return; }
       status.textContent = tr("community.drive.sending"); pick.disabled = true;
       try {
-        const upload = await community.drive.publish(`lumeo-autor.${file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : "jpg"}`, file.type, new Uint8Array(await file.arrayBuffer()));
+        if (!community.drive) throw new AuthorDriveFailure("DRIVE_NOT_AVAILABLE");
+        const upload = await community.drive.publish(`lumeo-autor.${file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : "jpg"}`, file.type, new Uint8Array(await file.arrayBuffer()), { folder: "feedRoot", role: "authorPhoto" });
         photoSource = "drive"; photoUrl = driveImageUrl(upload.fileId, 400); status.textContent = ""; paint();
       } catch (error) { status.textContent = communityErrorText(error); }
       finally { pick.disabled = false; }

@@ -31,6 +31,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(LumeoInAppReviewPlugin.class);
         registerPlugin(LumeoCommunityPlugin.class);
         registerPlugin(LumeoStudioFilesPlugin.class);
+        registerPlugin(LumeoSyncPlugin.class);
         super.onCreate(savedInstanceState);
         // Android's Back (button or gesture) goes back inside the app first: to the screen the
         // person came from, or out of a full-screen player or panel that put itself in the

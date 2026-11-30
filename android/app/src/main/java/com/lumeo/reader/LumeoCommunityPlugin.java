@@ -20,7 +20,7 @@ import java.util.Set;
 @CapacitorPlugin(name = "LumeoCommunity")
 public class LumeoCommunityPlugin extends Plugin {
     static final Set<String> ROUTES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
-        "/me", "/profile/save", "/author", "/feed", "/work", "/mine", "/work/save", "/work/submit", "/work/withdraw", "/work/delete",
+        "/me", "/profile/save", "/author", "/feed", "/work", "/work/open", "/mine", "/work/save", "/work/submit", "/work/withdraw", "/work/delete",
         "/like", "/comments", "/comment", "/comment/delete", "/follow", "/block", "/blocks", "/report",
         "/mod/queue", "/mod/review", "/mod/resolve", "/mod/suspend")));
 

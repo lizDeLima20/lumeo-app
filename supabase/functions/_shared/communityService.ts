@@ -6,7 +6,9 @@ import { bearer } from "./firebaseToken.ts";
 import { ApiError, body, consoleLog, failure, json, route, type Log } from "./http.ts";
 import type { Sql } from "./sql.ts";
 
-export interface CommunityDeps { sql: Sql; auth: TokenVerifier; now?: () => number; log?: Log }
+/** Compares a published work's Drive file with what was approved: "changed"/"gone" take it off the feed. */
+export type FileCheck = (fileId: string, approved: { md5: string | null; version: string | null }) => Promise<"same" | "changed" | "gone" | "unknown">;
+export interface CommunityDeps { sql: Sql; auth: TokenVerifier; now?: () => number; log?: Log; checkFile?: FileCheck }
 
 export type WorkStatus = "draft" | "pending" | "published" | "rejected" | "removed";
 const KINDS = ["book", "comic"] as const, AI = ["none", "assisted", "generated"] as const, LANGUAGES = ["pt-BR", "pt-PT", "en-US", "es"] as const;
@@ -90,8 +92,15 @@ function author(row: Row): Record<string, unknown> {
 export class CommunityService {
   private readonly sql: Sql;
   private readonly now: () => number;
+  private readonly checkFile: FileCheck | null;
 
-  public constructor(deps: CommunityDeps) { this.sql = deps.sql; this.now = deps.now ?? Date.now; }
+  public constructor(deps: CommunityDeps) { this.sql = deps.sql; this.now = deps.now ?? Date.now; this.checkFile = deps.checkFile ?? null; }
+
+  /** The automatic moderation's tables (202612020001), when that migration was applied. */
+  private async moderationReady(): Promise<boolean> {
+    const [row] = await this.sql.query<{ found: string | null }>("select to_regclass('community.moderation_jobs')::text as found");
+    return Boolean(row?.found);
+  }
 
   private async moderator(uid: string): Promise<boolean> {
     return (await this.sql.query("select 1 from community.moderators where uid = $1", [uid])).length > 0;
@@ -148,20 +157,23 @@ export class CommunityService {
   /** Published works, newest first: everyone's, or only the followed authors'. Blocked and suspended authors never appear. */
   public async feed(user: FirebaseUser, input: Record<string, unknown>): Promise<unknown> {
     const kind = input.kind ? oneOf(input.kind, KINDS, "KIND") : null, genre = input.genre ? str(input.genre, "GENRE", 40) : null;
-    const following = input.scope === "following", before = input.before ? new Date(str(input.before, "BEFORE", 40)) : null;
+    const following = input.scope === "following";
+    // Keyset cursor "<published_at>|<id>": no page ever skips or repeats works published in the same instant.
+    const cursor = input.before ? str(input.before, "BEFORE", 80).split("|") : null;
+    const before = cursor ? new Date(cursor[0] ?? "") : null, beforeId = cursor?.[1] ? uuid(cursor[1], "BEFORE") : "ffffffff-ffff-ffff-ffff-ffffffffffff";
     if (before && Number.isNaN(before.getTime())) throw new ApiError("INVALID_ARGUMENT", "BEFORE");
     const limit = Math.min(FEED_LIMIT, Math.max(1, num(input.limit) || 20));
     const rows = await this.sql.query<Row>(`select w.id, w.author_uid, a.pen_name, a.photo_url, w.kind, w.title, w.synopsis, w.genre, w.language, w.cover_url, w.drive_url, w.format, w.ai_usage, w.ai_notes, w.status, w.review_note, w.likes_count, w.comments_count, w.submitted_at, w.published_at, w.updated_at, exists (select 1 from community.likes l where l.work_id = w.id and l.uid = $1) as liked
       from community.works w join community.authors a on a.uid = w.author_uid
       where w.status = 'published' and a.status = 'active'
         and not exists (select 1 from community.blocks b where (b.blocker_uid = $1 and b.blocked_uid = w.author_uid) or (b.blocker_uid = w.author_uid and b.blocked_uid = $1))
-        and ($2::text is null or w.kind = $2) and ($3::text is null or w.genre = $3) and ($4::timestamptz is null or w.published_at < $4)
+        and ($2::text is null or w.kind = $2) and ($3::text is null or w.genre = $3) and ($4::timestamptz is null or (w.published_at, w.id) < ($4::timestamptz, $7::uuid))
         and (not $5::boolean or exists (select 1 from community.follows f where f.follower_uid = $1 and f.author_uid = w.author_uid))
-      order by w.published_at desc limit $6`, [user.uid, kind, genre, before ? before.toISOString() : null, following, limit]);
+      order by w.published_at desc, w.id desc limit $6`, [user.uid, kind, genre, before ? before.toISOString() : null, following, limit, beforeId]);
     const genres = await this.sql.query<Row>(`select genre, count(*) as works from community.works w join community.authors a on a.uid = w.author_uid
       where w.status = 'published' and a.status = 'active' and w.genre <> '' group by genre order by count(*) desc, genre limit 40`);
     return { works: rows.map(row => work(row, user.uid, false, Boolean(row.liked))), genres: genres.map(row => ({ genre: row.genre, works: num(row.works) })),
-      next: rows.length === limit ? at(rows[rows.length - 1]?.published_at) : null };
+      next: rows.length === limit ? `${at(rows[rows.length - 1]?.published_at)}|${rows[rows.length - 1]?.id}` : null };
   }
 
   /** A work's page: published ones for everyone; drafts, pending and rejected ones for their author and moderators. */
@@ -177,6 +189,27 @@ export class CommunityService {
 
   private async blockedBetween(a: string, b: string): Promise<boolean> {
     return (await this.sql.query("select 1 from community.blocks where (blocker_uid = $1 and blocked_uid = $2) or (blocker_uid = $2 and blocked_uid = $1)", [a, b])).length > 0;
+  }
+
+  /** "Ler": the file's link, for a published work whose Drive file is still the one approved. */
+  public async open(user: FirebaseUser, input: Record<string, unknown>): Promise<unknown> {
+    const id = uuid(input.id);
+    const page = await this.workPage(user, { id }) as { work: { status: string; driveUrl: string | null; authorUid: string } };
+    if (page.work.status !== "published" || !page.work.driveUrl) throw new ApiError("FAILED_PRECONDITION", "NOT_READABLE");
+    const fileId = /\/file\/d\/([A-Za-z0-9_-]{10,200})/.exec(page.work.driveUrl)?.[1];
+    if (this.checkFile && fileId && await this.moderationReady()) {
+      const [row] = await this.sql.query<Row>("select approved_md5, approved_version from community.works where id = $1", [id]);
+      if (row && (row.approved_md5 || row.approved_version)) {
+        const state = await this.checkFile(fileId, { md5: (row.approved_md5 as string | null) ?? null, version: (row.approved_version as string | null) ?? null }).catch(() => "unknown" as const);
+        if (state === "changed") {
+          await this.sql.query("update community.works set status = 'pending', submitted_at = now(), review_note = 'AUTO:file.changed_after_approval', approved_md5 = null, approved_version = null, approved_size = null where id = $1 and status = 'published'", [id]);
+          await this.sql.query("insert into community.moderation_jobs (work_id, kind) values ($1, 'submit') on conflict do nothing", [id]);
+          throw new ApiError("FAILED_PRECONDITION", "CHANGED_SINCE_APPROVAL");
+        }
+        if (state === "gone") { await this.sql.query("update community.works set status = 'unavailable' where id = $1 and status = 'published'", [id]); throw new ApiError("FAILED_PRECONDITION", "FILE_UNAVAILABLE"); }
+      }
+    }
+    return { driveUrl: page.work.driveUrl };
   }
 
   public async mine(user: FirebaseUser): Promise<unknown> {
@@ -231,6 +264,8 @@ export class CommunityService {
     const [recent] = await this.sql.query<Row>("select count(*) as n from community.works where author_uid = $1 and submitted_at > $2", [user.uid, new Date(this.now() - 86_400_000).toISOString()]);
     if (num(recent?.n) >= SUBMISSIONS_PER_DAY) throw new ApiError("RESOURCE_EXHAUSTED", "SUBMISSIONS");
     await this.sql.query("update community.works set status = 'pending', submitted_at = now(), review_note = null, updated_at = now() where id = $1", [id]);
+    // The automatic analysis (if applied) runs before the human review; it never publishes.
+    if (await this.moderationReady()) await this.sql.query("insert into community.moderation_jobs (work_id, kind) values ($1, 'submit') on conflict do nothing", [id]);
     return this.workPage(user, { id });
   }
 
@@ -374,7 +409,14 @@ export class CommunityService {
       case r.target_type when 'work' then (select author_uid from community.works where id::text = r.target_id)
         when 'comment' then (select author_uid from community.comments where id::text = r.target_id) else r.target_id end as target_author
       from community.reports r where r.status = 'open' order by r.created_at limit 200`);
-    return { works: works.map(row => work(row, user.uid, true)), reports: reports.map(row => ({ id: row.id, targetType: row.target_type, targetId: row.target_id,
+    const auto = new Map<string, Row>();
+    if (works.length && await this.moderationReady()) {
+      for (const row of await this.sql.query<Row>(`select distinct on (work_id) work_id, verdict, risk, reasons from community.moderation_results
+        where work_id = any($1::uuid[]) order by work_id, created_at desc`, [works.map(row => String(row.id))])) auto.set(String(row.work_id), row);
+    }
+    const ranked = works.map(row => ({ ...work(row, user.uid, true), auto: auto.has(String(row.id)) ? { verdict: auto.get(String(row.id))!.verdict, risk: num(auto.get(String(row.id))!.risk), reasons: auto.get(String(row.id))!.reasons } : null }))
+      .sort((a, b) => (b.auto?.risk ?? 50) - (a.auto?.risk ?? 50));
+    return { works: ranked, reports: reports.map(row => ({ id: row.id, targetType: row.target_type, targetId: row.target_id,
       targetAuthor: row.target_author ?? null, reason: row.reason, details: row.details, summary: row.summary ?? null, total: num(row.total), createdAt: at(row.created_at) })) };
   }
 
@@ -386,6 +428,9 @@ export class CommunityService {
       ? "update community.works set status = 'published', published_at = coalesce(published_at, now()), review_note = $2, updated_at = now() where id = $1 and status = 'pending' returning id"
       : "update community.works set status = 'rejected', review_note = $2, updated_at = now() where id = $1 and status = 'pending' returning id", [id, note]);
     if (!rows.length) throw new ApiError("FAILED_PRECONDITION", "NOT_PENDING");
+    // What the file was when it was analyzed: a later change takes the work off the feed (recheck, /work/open).
+    if (decision === "approve" && await this.moderationReady()) await this.sql.query(`update community.works w set approved_md5 = r.fingerprint->>'md5', approved_version = r.fingerprint->>'version',
+      approved_size = nullif(r.fingerprint->>'size', '')::bigint from (select fingerprint from community.moderation_results where work_id = $1 and fingerprint is not null order by created_at desc limit 1) r where w.id = $1`, [id]);
     await this.sql.query("insert into community.moderation_log (moderator_uid, action, target_type, target_id, note) values ($1, $2, 'work', $3, $4)", [user.uid, decision, id, note]);
     return { status: decision === "approve" ? "published" : "rejected" };
   }
@@ -435,28 +480,65 @@ export class CommunityService {
 
   /** Account deletion: everything of this person in the Community (the moderation log keeps only ids). */
   public async eraseAccount(uid: string): Promise<void> {
-    await this.sql.transaction(async sql => {
-      // Counters of other people's works lose this person's likes and comments.
-      await sql.query(`update community.works w set likes_count = greatest(0, likes_count - (select count(*) from community.likes l where l.work_id = w.id and l.uid = $1))
-        where exists (select 1 from community.likes l where l.work_id = w.id and l.uid = $1)`, [uid]);
-      await sql.query(`update community.works w set comments_count = greatest(0, comments_count - (select count(*) from community.comments c where c.work_id = w.id and c.author_uid = $1 and c.status = 'visible'))
-        where exists (select 1 from community.comments c where c.work_id = w.id and c.author_uid = $1)`, [uid]);
-      await sql.query("delete from community.likes where uid = $1", [uid]);
-      await sql.query("delete from community.comments where author_uid = $1", [uid]);
-      await sql.query("delete from community.follows where follower_uid = $1", [uid]);
-      await sql.query("delete from community.blocks where blocker_uid = $1 or blocked_uid = $1", [uid]);
-      await sql.query("delete from community.reports where reporter_uid = $1", [uid]);
-      await sql.query("delete from community.moderators where uid = $1", [uid]);
-      // The profile and its works (and their likes, comments and follows) go with it.
-      await sql.query("delete from community.authors where uid = $1", [uid]);
-    });
+    await this.sql.transaction(sql => eraseCommunity(sql, uid));
   }
+}
+
+/** The Community part of an account deletion, inside the caller's transaction (accountService runs it). */
+export async function eraseCommunity(sql: Pick<Sql, "query">, uid: string): Promise<void> {
+  // Counters of other people's works lose this person's likes and comments.
+  await sql.query(`update community.works w set likes_count = greatest(0, likes_count - (select count(*) from community.likes l where l.work_id = w.id and l.uid = $1))
+    where exists (select 1 from community.likes l where l.work_id = w.id and l.uid = $1)`, [uid]);
+  await sql.query(`update community.works w set comments_count = greatest(0, comments_count - (select count(*) from community.comments c where c.work_id = w.id and c.author_uid = $1 and c.status = 'visible'))
+    where exists (select 1 from community.comments c where c.work_id = w.id and c.author_uid = $1)`, [uid]);
+  await sql.query("delete from community.likes where uid = $1", [uid]);
+  await sql.query("delete from community.comments where author_uid = $1", [uid]);
+  await sql.query("delete from community.follows where follower_uid = $1", [uid]);
+  await sql.query("delete from community.blocks where blocker_uid = $1 or blocked_uid = $1", [uid]);
+  await sql.query("delete from community.reports where reporter_uid = $1", [uid]);
+  await sql.query("delete from community.moderators where uid = $1", [uid]);
+  // The profile and its works (and their likes, comments and follows) go with it.
+  await sql.query("delete from community.authors where uid = $1", [uid]);
+}
+
+/** What anyone may see without signing in: published works of active authors, and those authors.
+ *  Never a draft, a review note, a report or another reader's data. Cached by the CDN. */
+const PUBLIC_CACHE = "public, max-age=60, s-maxage=300, stale-while-revalidate=86400";
+
+function publicWork(row: Row): Record<string, unknown> {
+  return { id: row.id, kind: row.kind, title: row.title, synopsis: row.synopsis, genre: row.genre, language: row.language, coverUrl: row.cover_url ?? null,
+    authorUid: row.author_uid, authorName: row.pen_name, aiUsage: row.ai_usage, likes: num(row.likes_count), publishedAt: at(row.published_at) };
+}
+
+export async function publicPage(sql: Sql, type: string, id: string): Promise<Record<string, unknown> | null> {
+  if (type === "work") {
+    if (!UUID.test(id)) return null;
+    const [row] = await sql.query<Row>(`select w.id, w.kind, w.title, w.synopsis, w.genre, w.language, w.cover_url, w.author_uid, a.pen_name, w.ai_usage, w.likes_count, w.published_at
+      from community.works w join community.authors a on a.uid = w.author_uid where w.id = $1 and w.status = 'published' and a.status = 'active'`, [id.toLowerCase()]);
+    return row ? { work: publicWork(row) } : null;
+  }
+  if (type === "author") {
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) return null;
+    const [author] = await sql.query<Row>("select uid, pen_name, bio, photo_url from community.authors where uid = $1 and status = 'active'", [id]);
+    if (!author) return null;
+    const works = await sql.query<Row>(`select w.id, w.kind, w.title, w.synopsis, w.genre, w.language, w.cover_url, w.author_uid, a.pen_name, w.ai_usage, w.likes_count, w.published_at
+      from community.works w join community.authors a on a.uid = w.author_uid where w.author_uid = $1 and w.status = 'published' order by w.published_at desc limit 60`, [id]);
+    return { author: { uid: author.uid, penName: author.pen_name, bio: author.bio, photoUrl: author.photo_url ?? null }, works: works.map(publicWork) };
+  }
+  return null;
 }
 
 export function communityHandler(deps: CommunityDeps): (request: Request) => Promise<Response> {
   const service = new CommunityService(deps), log = deps.log ?? consoleLog;
   return async request => {
     try {
+      // Public pages (no sign-in): GET /community/public/work/<id> | /community/public/author/<uid>.
+      const publicMatch = /^\/public\/(work|author)\/([A-Za-z0-9_-]{1,128})$/.exec(route(request, "community"));
+      if (request.method === "GET" && publicMatch) {
+        const value = await publicPage(deps.sql, publicMatch[1]!, publicMatch[2]!);
+        if (!value) return new Response(JSON.stringify({ error: { status: "NOT_FOUND", message: "NOT_FOUND" } }), { status: 404, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=30, s-maxage=60" } });
+        return new Response(JSON.stringify(value), { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": PUBLIC_CACHE } });
+      }
       if (request.method !== "POST") return json({ error: { status: "INVALID_ARGUMENT", message: "POST_ONLY" } }, 405);
       const user = await deps.auth.verify(bearer(request)), input = await body(request, 8192);
       switch (route(request, "community")) {
@@ -466,6 +548,7 @@ export function communityHandler(deps: CommunityDeps): (request: Request) => Pro
         case "/feed": return json(await service.feed(user, input));
         case "/work": return json(await service.workPage(user, input));
         case "/mine": return json(await service.mine(user));
+        case "/work/open": return json(await service.open(user, input));
         case "/work/save": return json(await service.saveWork(user, input));
         case "/work/submit": return json(await service.submit(user, input));
         case "/work/withdraw": return json(await service.withdraw(user, input));

@@ -60,8 +60,18 @@ import { HeaderView } from "../views/HeaderView";
 import { HomeView } from "../views/HomeView";
 import { LumeoStudio } from "../studio/LumeoStudio";
 import { StudioView } from "../views/studio/StudioView";
+import { StudioCloud } from "../studio/sync/StudioCloud";
 import { LumeoCommunity } from "../community/LumeoCommunity";
-import { NativeCommunityApi, UnavailableCommunityApi, type CommunityApi } from "../community/CommunityApi";
+import { HttpCommunityApi, NativeCommunityApi, UnavailableCommunityApi, type CommunityApi } from "../community/CommunityApi";
+import { LumeoServerHttp } from "../platform/LumeoServerHttp";
+import { WebPremiumBilling } from "../monetization/WebPremiumBilling";
+import { AuthorDrive } from "../community/AuthorDrive";
+import { DriveConnectionService } from "../drive/DriveConnectionService";
+import { DriveConnectionStore, NativeDriveTokenSource, WebDriveTokenSource } from "../drive/DriveAccounts";
+import { NativeGoogleDriveAuthorization } from "../services/NativeGoogleDriveAuthorization";
+import { LibrarySyncEngine, syncUnavailable } from "../sync/LibrarySyncEngine";
+import { IndexedDbLibraryStore } from "../sync/IndexedDbLibraryStore";
+import { HttpSyncTransport, NativeSyncTransport, StoredSyncState } from "../sync/SyncTransports";
 import { PreviewCommunityApi } from "../community/PreviewCommunityApi";
 import type { CommunityNavigation } from "../views/community/CommunityDom";
 import { CommunityView } from "../views/community/CommunityView";
@@ -133,6 +143,9 @@ import { accountDeletionPanel } from "../views/AccountDeletionPanel";
 export class App {
   /** Android is intentionally a serverless personal-library mode. */
   private readonly personalAndroid = Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android";
+  /** The account-based personal library: the Android app, and the Lumeo Web with the unified
+   *  Firebase sign-in (same UID). Native-only pieces keep asking `personalAndroid`. */
+  private readonly personal = this.personalAndroid || FirebaseAccount.web;
   private readonly state = new AppState();
   private storage = new StorageService();
   private database = new IndexedDbService();
@@ -164,10 +177,14 @@ export class App {
   private readonly auth = new AuthManager(this.api, this.storage, this.state);
   private readonly devices = new DeviceManager(this.api, this.storage, this.state);
   private readonly router: Router;
-  private readonly premium = new PremiumManager();
+  /** Premium: Google Play on Android; on the Lumeo Web only the server's answer for the account (nothing is sold there). */
+  private readonly premium = new PremiumManager(FirebaseAccount.web
+    ? new WebPremiumBilling(new LumeoServerHttp(fresh => FirebaseAccount.webIdToken(fresh)), () => FirebaseAccount.current().then(value => value.user?.uid ?? null, () => null))
+    : undefined);
   private readonly ads = new AdsController(this.premium);
   /** Estúdio Lumeo (HQ and book editors): one per account, in the account's namespace, never in the library's own data (docs/STUDIO.md). */
   private studioOfAccount: { owner: string; studio: LumeoStudio } | null = null;
+  private driveOfAccount: { owner: string; connections: DriveConnectionService } | null = null;
   /** Comunidade Lumeo: one per account too (its server is Lumeo's own, reached with the Firebase sign-in). */
   private communityOfAccount: { owner: string; community: LumeoCommunity } | null = null;
   private readonly shareInvite = new ShareInvite(new ShareInvitePolicy(), () => ShareLumeo.share(), due => this.shareableContent(due));
@@ -244,6 +261,7 @@ export class App {
     await this.retitleDriveCatalogBooks().catch(error => console.warn(JSON.stringify({ event: "DRIVE_CATALOG_TITLES_FAILED", reason: error instanceof Error ? error.message : "unknown" })));
     this.state.authStatus = "LOCAL_LIBRARY_READY"; this.state.onboardingCompleted = true; this.state.notify();
     this.router.start("library");
+    this.startLibrarySync(library);
     void this.premium.start().then(() => this.ads.start()).then(() => { this.ads.routeChanged(this.router.currentRoute); return this.startRewardRules(); })
       .catch(error => console.warn(JSON.stringify({ event: "PREMIUM_START_FAILED", reason: error instanceof Error ? error.message : "unknown" })));
     this.comicPreparation = new ComicPreparationQueue(() => this.books.getAll(), id => this.localFileStore().get(id), () => this.router.currentRoute === "reader");
@@ -288,7 +306,7 @@ export class App {
     this.router.register("my-works", () => new MyWorksView(this.community(), this.studio(), community));
     this.router.register("community-moderation", () => new ModerationView(this.community(), community));
     this.router.register("studio", (params) => new StudioView(this.studio(), params.get("project"),
-      { home: () => this.router.navigate("home"), open: id => this.router.navigate("studio", id ? { project: id } : {}) }));
+      { home: () => this.router.navigate("home"), open: id => this.router.navigate("studio", id ? { project: id } : {}) }, this.studioCloud()));
     this.router.register("audiobooks", () => new AudiobooksView({
       sources: new GoogleDriveLibraryRepository(new ExternalLibraryStorage(this.database), this.state.currentUser?.id ?? "personal"), service: new PersonalDriveLibraryService(new GoogleDriveLibraryService()), player: this.audiobookPlayer,
       onAdd: () => this.router.navigate("explore", { addLink: "1" }), progress: this.audiobookProgress, covers: this.audioCovers(),
@@ -299,7 +317,7 @@ export class App {
       (bookId) => void this.deleteBook(bookId, false).then(() => this.router.refresh()),
       (genreId, name) => this.renameGenre(genreId, name)));
     this.router.register("explore", (params) => {
-      if (this.personalAndroid) {
+      if (this.personal) {
         const drive = new GoogleDriveLibraryService();
         return new PersonalDriveLibraryView(this.state, new GoogleDriveLibraryRepository(new ExternalLibraryStorage(this.database), this.state.currentUser?.id ?? "personal"), drive,
           new PersonalDriveImporter(drive, this.imports, this.books, this.genres, this.covers),
@@ -480,7 +498,7 @@ export class App {
       this.audiobookProgress = new AudiobookProgressRepository(this.database);
       this.audiobookPlayer = this.withAudiobookRule(new AudiobookPlayer(new GoogleDriveLibraryService(), this.audiobookFiles, this.audiobookProgress));
     }
-    this.readerSettings = new ReaderSettingsManager(this.personalAndroid && userId !== LEGACY_NAMESPACE ? new StorageService(userId) : this.storage);
+    this.readerSettings = new ReaderSettingsManager(this.personal && userId !== LEGACY_NAMESPACE ? new StorageService(userId) : this.storage);
     this.readerManager = new ReaderManager(this.books, this.localFileStore(),
       new ReadingProgressService(this.progress, this.books), this.readerSettings,this.limaDocuments);
   }
@@ -759,16 +777,63 @@ export class App {
     this.router.navigate("reader", { id });
   }
 
+  /** The account's library in sync with its other devices (metadata only; docs/LUMEO_WEB.md, step 2).
+   *  Quiet when the server is not there yet: the library stays on the device as before. */
+  private startLibrarySync(owner: string): void {
+    if (!this.personal || owner === LEGACY_NAMESPACE || PlayReviewAccess.active) return;
+    const transport = NativeSyncTransport.available ? new NativeSyncTransport()
+      : FirebaseAccount.web ? new HttpSyncTransport(new LumeoServerHttp(fresh => FirebaseAccount.webIdToken(fresh))) : null;
+    if (!transport) return;
+    const engine = new LibrarySyncEngine(new IndexedDbLibraryStore(this.database, owner), transport, new StoredSyncState(new ExternalLibraryStorage(this.database)));
+    let stopped = false, last = 0;
+    const run = (): void => {
+      if (stopped || Date.now() - last < 60_000) return;
+      last = Date.now();
+      void engine.sync().then(async report => {
+        // What came from another device shows on the shelves; never under an open reader.
+        if (report.applied > 0 && this.router.currentRoute !== "reader") { await this.hydrateLibrary(false); this.state.notify(); if (this.router.currentRoute === "library") this.router.refresh(); }
+      }).catch(error => {
+        if (syncUnavailable(error)) stopped = true;
+        console.warn(JSON.stringify({ event: "LIBRARY_SYNC_FAILED", reason: String((error as { code?: unknown })?.code ?? (error instanceof Error ? error.name : "unknown")) }));
+      });
+    };
+    window.setTimeout(run, 4_000);
+    window.setInterval(run, 10 * 60_000);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") run(); });
+  }
+
   /** The signed-in account's Community. The Android app talks to Lumeo's server; a development
    *  browser gets an in-memory preview; any other build shows the Community as not open yet. */
   private community(): LumeoCommunity {
     const owner = this.state.currentUser?.id ?? LEGACY_NAMESPACE;
     if (this.communityOfAccount?.owner !== owner) {
-      const api: CommunityApi = NativeCommunityApi.available ? new NativeCommunityApi() : import.meta.env.DEV ? new PreviewCommunityApi() : new UnavailableCommunityApi();
+      const api: CommunityApi = NativeCommunityApi.available ? new NativeCommunityApi()
+        : FirebaseAccount.web ? new HttpCommunityApi(new LumeoServerHttp(fresh => FirebaseAccount.webIdToken(fresh)))
+        : import.meta.env.DEV ? new PreviewCommunityApi() : new UnavailableCommunityApi();
       const user = this.state.currentUser;
-      this.communityOfAccount = { owner, community: new LumeoCommunity(api, { displayName: user?.displayName ?? null, photoUrl: user?.avatarUrl ?? null }, new StorageService(`${owner}:community`)) };
+      const connections = this.driveConnections();
+      const drive = connections ? new AuthorDrive(connections) : null;
+      this.communityOfAccount = { owner, community: new LumeoCommunity(api, { displayName: user?.displayName ?? null, photoUrl: user?.avatarUrl ?? null }, new StorageService(`${owner}:community`), drive) };
     }
     return this.communityOfAccount.community;
+  }
+
+  /** The author's Drive accounts (drive.file), separate from the Lumeo sign-in: lumeo:<account>:drive.
+   *  One per account, shared by the Community and the Studio; null where Drive is not available. */
+  private driveConnections(): DriveConnectionService | null {
+    if (!AuthorDrive.available) return null;
+    const owner = this.state.currentUser?.id ?? LEGACY_NAMESPACE;
+    if (this.driveOfAccount?.owner !== owner) {
+      const tokens = NativeGoogleDriveAuthorization.available ? new NativeDriveTokenSource() : new WebDriveTokenSource();
+      this.driveOfAccount = { owner, connections: new DriveConnectionService(new DriveConnectionStore(new StorageService(`${owner}:drive`)), tokens) };
+    }
+    return this.driveOfAccount.connections;
+  }
+
+  /** "Projetos privados" in the author's Drive (start on the computer, continue on the phone). */
+  private studioCloud(): StudioCloud | null {
+    const connections = this.driveConnections();
+    return connections ? new StudioCloud(this.studio().drive, connections) : null;
   }
 
   /** The signed-in account's Studio (created again when the account changes). */
@@ -780,7 +845,7 @@ export class App {
 
   private guardRoute(route: RouteName): RouteName {
     const remoteOnly: readonly RouteName[] = ["catalog-book", "catalog-admin", "collection", "collection-genre", "comic"];
-    if (this.personalAndroid && remoteOnly.includes(route)) return "library";
+    if (this.personal && remoteOnly.includes(route)) return "library";
     if (this.state.authStatus === "LOCAL_LIBRARY_READY") return route === "login" || route === "register" || route === "device-conflict" ? "library" : route;
     const publicRoutes: readonly RouteName[] = ["login", "register", "privacy"];
     if (route === "privacy") return route;
@@ -823,7 +888,7 @@ export class App {
     this.headerView?.unmount();
     this.headerView = new HeaderView((route) => this.router.navigate(route),
       this.isAuthenticated() && this.state.deviceStatus === "authorized",
-      this.userName(), () => void this.logout(), this.personalAndroid,
+      this.userName(), () => void this.logout(), this.personal,
       () => this.router.navigate("explore", { addLink: "1" }),
       FirebaseAccount.required && this.state.currentUser && this.state.currentUser.email !== "local@lumeo"
         ? { name: this.state.currentUser.displayName, email: this.state.currentUser.email, avatarUrl: this.state.currentUser.avatarUrl } : undefined);
