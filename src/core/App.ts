@@ -60,6 +60,15 @@ import { HeaderView } from "../views/HeaderView";
 import { HomeView } from "../views/HomeView";
 import { LumeoStudio } from "../studio/LumeoStudio";
 import { StudioView } from "../views/studio/StudioView";
+import { LumeoCommunity } from "../community/LumeoCommunity";
+import { NativeCommunityApi, UnavailableCommunityApi, type CommunityApi } from "../community/CommunityApi";
+import { PreviewCommunityApi } from "../community/PreviewCommunityApi";
+import type { CommunityNavigation } from "../views/community/CommunityDom";
+import { CommunityView } from "../views/community/CommunityView";
+import { CommunityWorkView } from "../views/community/CommunityWorkView";
+import { CommunityAuthorView } from "../views/community/CommunityAuthorView";
+import { MyWorksView } from "../views/community/MyWorksView";
+import { ModerationView } from "../views/community/ModerationView";
 import { AudiobooksView } from "../views/AudiobooksView";
 import { LibraryView } from "../views/LibraryView";
 import { LoginView } from "../views/LoginView";
@@ -159,6 +168,8 @@ export class App {
   private readonly ads = new AdsController(this.premium);
   /** Estúdio Lumeo (HQ and book editors): one per account, in the account's namespace, never in the library's own data (docs/STUDIO.md). */
   private studioOfAccount: { owner: string; studio: LumeoStudio } | null = null;
+  /** Comunidade Lumeo: one per account too (its server is Lumeo's own, reached with the Firebase sign-in). */
+  private communityOfAccount: { owner: string; community: LumeoCommunity } | null = null;
   private readonly shareInvite = new ShareInvite(new ShareInvitePolicy(), () => ShareLumeo.share(), due => this.shareableContent(due));
   private headerView: HeaderView | null = null;
   private readonly connectivity = new ConnectivityManager();
@@ -265,7 +276,17 @@ export class App {
     this.router.register("onboarding", () => new OnboardingView(this.state, this.userName(), () => void this.finishOnboarding()));
     this.router.register("home", () => new HomeView(this.state, this.userName(),
       () => this.router.navigate("library"), () => this.router.navigate("import"), () => this.router.navigate("audiobooks"),
-      { open: () => this.router.navigate("studio"), create: kind => void this.studio().create(kind).then(id => this.router.navigate("studio", { project: id })) }));
+      { open: () => this.router.navigate("community"), mine: () => this.router.navigate("my-works") }));
+    const community: CommunityNavigation = {
+      feed: () => this.router.navigate("community"), work: id => this.router.navigate("community-work", { id }), author: uid => this.router.navigate("community-author", { uid }),
+      myWorks: () => this.router.navigate("my-works"), moderation: () => this.router.navigate("community-moderation"),
+      studio: projectId => this.router.navigate("studio", projectId ? { project: projectId } : {}),
+    };
+    this.router.register("community", () => new CommunityView(this.community(), community));
+    this.router.register("community-work", (params) => new CommunityWorkView(this.community(), params.get("id") ?? "", community));
+    this.router.register("community-author", (params) => new CommunityAuthorView(this.community(), params.get("uid") ?? "", community));
+    this.router.register("my-works", () => new MyWorksView(this.community(), this.studio(), community));
+    this.router.register("community-moderation", () => new ModerationView(this.community(), community));
     this.router.register("studio", (params) => new StudioView(this.studio(), params.get("project"),
       { home: () => this.router.navigate("home"), open: id => this.router.navigate("studio", id ? { project: id } : {}) }));
     this.router.register("audiobooks", () => new AudiobooksView({
@@ -736,6 +757,18 @@ export class App {
     }
     this.comicPreparation?.pause();
     this.router.navigate("reader", { id });
+  }
+
+  /** The signed-in account's Community. The Android app talks to Lumeo's server; a development
+   *  browser gets an in-memory preview; any other build shows the Community as not open yet. */
+  private community(): LumeoCommunity {
+    const owner = this.state.currentUser?.id ?? LEGACY_NAMESPACE;
+    if (this.communityOfAccount?.owner !== owner) {
+      const api: CommunityApi = NativeCommunityApi.available ? new NativeCommunityApi() : import.meta.env.DEV ? new PreviewCommunityApi() : new UnavailableCommunityApi();
+      const user = this.state.currentUser;
+      this.communityOfAccount = { owner, community: new LumeoCommunity(api, { displayName: user?.displayName ?? null, photoUrl: user?.avatarUrl ?? null }, new StorageService(`${owner}:community`)) };
+    }
+    return this.communityOfAccount.community;
   }
 
   /** The signed-in account's Studio (created again when the account changes). */

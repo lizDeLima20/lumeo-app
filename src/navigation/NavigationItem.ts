@@ -16,6 +16,9 @@ export const AUTHENTICATED_NAVIGATION: readonly NavigationItem[] = [
   { labelKey: "ui.navigation.library", route: "library", icon: "▤" },
   { labelKey: "ui.catalog.title", route: "explore", icon: "⌕" },
   { labelKey: "ui.home.audiobooks", route: "audiobooks", icon: "◉" },
+  // Comunidade Lumeo, and a discreet way into the author's Studio (docs/COMMUNITY.md).
+  { labelKey: "community.nav", route: "community", icon: "✦" },
+  { labelKey: "community.studioNav", route: "studio", icon: "✎" },
   { labelKey: "drawer.premium", route: "premium", icon: "★" },
   { labelKey: "drawer.share", action: "share", icon: "share" },
   { labelKey: "ui.settings.title", route: "settings", icon: "⚙" },

@@ -1,7 +1,8 @@
 import { I18nManager, type TranslationKey } from "../../i18n/I18nManager";
-import { AiError, type AiErrorCode } from "../../studio/ai/AiTypes";
+import { StudioImageImportError, STUDIO_IMAGE_TYPES } from "../../studio/media/StudioImageImporter";
+import type { StudioImageRepository } from "../../studio/media/StudioImageStore";
 
-/** The Studio screens' small helpers: elements, translated text and error messages. */
+/** The Studio screens' small helpers: elements, translated text, images and their messages. */
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
   const element = document.createElement(tag);
   if (className) element.className = className;
@@ -27,15 +28,42 @@ export function labelled(text: string, control: HTMLElement, className = "studio
   return label;
 }
 
-const ERROR_KEYS: Readonly<Record<AiErrorCode, TranslationKey>> = {
-  NOT_CONNECTED: "studio.ai.error.notConnected", MISSING_KEY: "studio.ai.error.missingKey", INVALID_KEY: "studio.ai.error.invalidKey",
-  RATE_LIMITED: "studio.ai.error.rateLimited", NETWORK: "studio.ai.error.network", PROVIDER: "studio.ai.error.provider",
-  UNSUPPORTED: "studio.ai.error.unsupported", EMPTY: "studio.ai.error.empty", CANCELLED: "studio.ai.error.provider",
-};
+/** The device's own picker (gallery, files): JPEG, PNG or WebP; an empty list when nothing was chosen. */
+export function pickImages(multiple: boolean): Promise<File[]> {
+  return new Promise(resolve => {
+    const input = el("input"); input.type = "file"; input.accept = STUDIO_IMAGE_TYPES.join(","); input.multiple = multiple;
+    input.addEventListener("change", () => resolve([...(input.files ?? [])]), { once: true });
+    input.addEventListener("cancel", () => resolve([]), { once: true });
+    input.click();
+  });
+}
 
-/** What to tell the person about a failed AI request; never the key or the raw answer. */
-export function aiErrorText(error: unknown): string {
-  return tr(ERROR_KEYS[AiError.from(error).code]);
+export function imageErrorText(error: unknown): string {
+  const code = error instanceof StudioImageImportError ? error.code : "IMAGE_UNREADABLE";
+  return tr(code === "UNSUPPORTED_IMAGE" ? "studio.image.unsupported" : code === "IMAGE_TOO_LARGE" ? "studio.image.tooLarge" : "studio.image.unreadable");
+}
+
+/** Object URLs of the images shown on a screen, released together when the screen closes. */
+export class ImageUrls {
+  private readonly urls = new Map<string, string>();
+
+  public forBytes(key: string, bytes: Uint8Array, type: string): string {
+    this.release(key);
+    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type })); this.urls.set(key, url); return url;
+  }
+
+  /** An image of the store as an <img> source (cached per id); "" when it is gone. */
+  public async forImage(store: StudioImageRepository, id: string): Promise<string> {
+    const known = this.urls.get(id);
+    if (known) return known;
+    const image = await store.get(id);
+    if (!image) return "";
+    const url = URL.createObjectURL(image.blob); this.urls.set(id, url); return url;
+  }
+
+  public release(key: string): void { const url = this.urls.get(key); if (url) { URL.revokeObjectURL(url); this.urls.delete(key); } }
+
+  public dispose(): void { this.urls.forEach(url => URL.revokeObjectURL(url)); this.urls.clear(); }
 }
 
 export function shortDate(iso: string): string {

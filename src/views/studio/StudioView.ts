@@ -3,7 +3,6 @@ import { ComicProject } from "../../studio/domain/ComicProject";
 import type { StudioProjectKind } from "../../studio/domain/StudioProject";
 import type { LumeoStudio } from "../../studio/LumeoStudio";
 import { BaseView } from "../BaseView";
-import { AiConnectionDialog } from "./AiConnectionDialog";
 import { BookEditor } from "./BookEditor";
 import { ComicEditor } from "./ComicEditor";
 import { button, el, shortDate, tr } from "./StudioDom";
@@ -15,8 +14,8 @@ export interface StudioNavigation {
 }
 
 /**
- * The "studio" route. Without a project: the hub, with the two editors to start from, the AI
- * connection and the person's projects. With ?project=<id>: that project's editor.
+ * The "studio" route. Without a project: the hub, with the two editors to start from and the
+ * person's projects. With ?project=<id>: that project's editor.
  */
 export class StudioView extends BaseView {
   private editor: BookEditor | ComicEditor | null = null;
@@ -66,26 +65,16 @@ export class StudioView extends BaseView {
     };
     create.append(card("comic", "💬", tr("studio.hub.comicTitle"), tr("studio.hub.comicHelp")), card("book", "✒", tr("studio.hub.bookTitle"), tr("studio.hub.bookHelp")));
 
-    const ai = el("div", "studio-view__ai");
     const projects = el("section", "studio-projects");
-    root.replaceChildren(back, head, create, ai, projects);
-    void this.paintAi(ai);
+    root.replaceChildren(back, head, create, projects);
     void this.paintProjects(projects);
-  }
-
-  private async paintAi(box: HTMLElement): Promise<void> {
-    const connection = await this.studio.connections.current();
-    const label = connection ? tr("studio.ai.connected", { provider: this.studio.connections.describe(connection.provider).label }) : tr("studio.ai.connect");
-    const open = button("studio-assist__connection", label, () => void new AiConnectionDialog(this.studio.connections, this.studio.accountLogin).open().then(changed => { if (changed) void this.paintAi(box); }));
-    open.classList.toggle("is-connected", Boolean(connection));
-    box.replaceChildren(open, ...(connection ? [] : [el("p", "studio-assist__note", tr("studio.ai.notConnected"))]));
   }
 
   private async paintProjects(box: HTMLElement): Promise<void> {
     await this.studio.idle();
     const list = await this.studio.projects.list();
     const title = el("h2", "studio-projects__title", tr("studio.hub.projects"));
-    if (list.length === 0) { box.replaceChildren(title, el("p", "studio-assist__note", tr("studio.hub.empty"))); return; }
+    if (list.length === 0) { box.replaceChildren(title, el("p", "studio-panel__note", tr("studio.hub.empty"))); return; }
     const items = el("ul", "studio-projects__list");
     list.forEach(entry => {
       const row = el("li", "studio-project");
@@ -95,7 +84,7 @@ export class StudioView extends BaseView {
       open.setAttribute("aria-label", `${tr("studio.hub.open")}: ${entry.title}`);
       const remove = button("studio-round-button studio-project__delete", "×", () => void (async () => {
         if (!window.confirm(tr("studio.hub.deleteConfirm", { title: entry.title }))) return;
-        await this.studio.projects.delete(entry.id); await this.paintProjects(box);
+        await this.studio.delete(entry.id); await this.paintProjects(box);
       })());
       remove.setAttribute("aria-label", `${tr("studio.hub.delete")}: ${entry.title}`);
       row.append(open, remove); items.append(row);

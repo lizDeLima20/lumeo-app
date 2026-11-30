@@ -37,9 +37,23 @@ export async function cleanAccountBrowserData(namespace: string, database = new 
       catch (error) { if (!(error instanceof DOMException) || error.name !== "NotFoundError") throw error; }
     }
   }
+  // The Studio's images (src/studio/media/StudioImageStore.ts): their own database, per account.
+  await deleteDatabase(`lumeo-studio-${namespace}`);
   const prefix = `lumeo:${namespace}:`;
   for (const key of Object.keys(localStorage)) if (key.startsWith(prefix)) localStorage.removeItem(key);
   if (typeof caches !== "undefined") for (const key of await caches.keys()) if (key.startsWith(`lumeo-${namespace}-`)) await caches.delete(key);
 }
 
 export const PENDING_DELETION_KEY = "lumeo:pending-account-deletion:";
+
+/** Deletes an IndexedDB database by name; one that never existed is already gone. */
+function deleteDatabase(name: string): Promise<void> {
+  if (typeof indexedDB === "undefined") return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.deleteDatabase(name);
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error ?? new Error("STUDIO_IMAGES_NOT_DELETED"));
+    // Another tab still has it open: it is deleted as soon as that tab lets go.
+    request.onblocked = () => resolve();
+  });
+}

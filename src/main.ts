@@ -19,6 +19,7 @@ import "./styles/privacy.css";
 import "./styles/native-launch-splash.css";
 import "./styles/premium-badge.css";
 import "./styles/studio.css";
+import "./styles/community.css";
 import { App } from "./core/App";
 import { EnvironmentConfig } from "./config/EnvironmentConfig";
 import { GlobalErrorHandler } from "./errors/GlobalErrorHandler";

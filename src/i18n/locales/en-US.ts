@@ -2,6 +2,7 @@ import { EXTERNAL_LIBRARY_EN } from "../ExternalLibraryTranslations";
 import { PT_BR, type TranslationCatalog } from "./pt-BR";
 import { SCREENS_EN } from "./screens";
 import { STUDIO_EN } from "./studio";
+import { COMMUNITY_EN } from "./community";
 
 /** Base English copy. Remaining screen-by-screen copy is translated in Prompt 11B. */
 export const EN_US: TranslationCatalog = {
@@ -9,6 +10,7 @@ export const EN_US: TranslationCatalog = {
   ...EXTERNAL_LIBRARY_EN,
   ...SCREENS_EN,
   ...STUDIO_EN,
+  ...COMMUNITY_EN,
   "ui.catalog.sources.title": "Catalogue sources",
   "ui.catalog.sources.help": "Each genre is a Google Drive folder with books/, covers/ and catalog.json. Enter its name and folder link: books, covers and synopses are read from catalog.json.",
   "ui.catalog.sources.add": "+ Add genre",

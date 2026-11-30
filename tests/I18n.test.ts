@@ -95,12 +95,21 @@ describe("I18nManager", () => {
       "share.via.whatsapp",
       // "Beta" (the Studio's tag) is the same word in English.
       "studio.hub.beta",
+      // Comunidade Lumeo: genres spelled the same in English.
+      "community.genre.drama", "community.genre.romance",
     ]);
     const ES_LEGITIMATE_MATCHES = new Set([
       // Estúdio Lumeo: Spanish words identical to the Portuguese ones ("Cancelar", "Conectar IA", "Capítulo {number}", "Modelo"...).
       "studio.ai.cancel", "studio.ai.connect", "studio.ai.connected", "studio.ai.discard", "studio.ai.disconnect", "studio.ai.model",
       "studio.book.addChapter", "studio.book.chapter", "studio.book.chapters", "studio.comic.addPage", "studio.comic.page",
       "studio.comic.previousPage", "studio.hub.beta", "studio.hub.open", "studio.project.titleLabel",
+      "studio.comic.importPages", "studio.comic.moveEarlier", "studio.comic.moveLater", "studio.comic.pagesImported", "studio.cover.theme.paper", "studio.export.title",
+      // Comunidade Lumeo: Spanish words identical to the Portuguese ones ("Bloquear", "Publicar", "Aventura", "Denunciar"...).
+      "community.author.works", "community.block", "community.cancel", "community.comments.reply", "community.comments.send", "community.field.title",
+      "community.follow", "community.followers", "community.genre.adventure", "community.genre.drama", "community.genre.horror", "community.genre.kids",
+      "community.genre.romance", "community.home.explore", "community.mine.publish", "community.mod.dismiss", "community.mod.see", "community.mod.suspend",
+      "community.mod.targetAuthor", "community.mod.targetWork", "community.openWork", "community.profile.edit", "community.publish.format", "community.report",
+      "community.report.reason", "community.report.title", "community.status.published", "community.unblock",
       // Product name, and Spanish words identical to the Portuguese ones ("Restaurar compras", "Compras verificadas").
       "share.via.whatsapp", "ads.offer.continue", "share.sheet.cancel", "share.folder.confirmNo", "share.folder.confirmYes", "drawer.premium", "premium.title", "premium.annual", "premium.restore", "premium.restored", "ads.video.cancel",
       "google.title", "externalLibrary.title", "externalLibrary.settings", "externalLibrary.cancel", "externalLibrary.open",

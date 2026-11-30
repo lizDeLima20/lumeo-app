@@ -25,10 +25,16 @@ import { DialogRewardPrompts } from "../../src/views/RewardPrompts";
 import { covers } from "./fixtures";
 import { HomeView } from "../../src/views/HomeView";
 import { StudioView } from "../../src/views/studio/StudioView";
-import { AiConnectionDialog } from "../../src/views/studio/AiConnectionDialog";
 import { LumeoStudio } from "../../src/studio/LumeoStudio";
-import { AiConnectionService } from "../../src/studio/ai/AiConnectionService";
-import { AiConnectionStore } from "../../src/studio/ai/AiConnectionStore";
+import { MemoryStudioImageStore } from "../../src/studio/media/StudioImageStore";
+import { PreviewCommunityApi } from "../../src/community/PreviewCommunityApi";
+import { LumeoCommunity } from "../../src/community/LumeoCommunity";
+import { CommunityView } from "../../src/views/community/CommunityView";
+import { CommunityWorkView } from "../../src/views/community/CommunityWorkView";
+import { CommunityAuthorView } from "../../src/views/community/CommunityAuthorView";
+import { MyWorksView } from "../../src/views/community/MyWorksView";
+import { ModerationView } from "../../src/views/community/ModerationView";
+import { openPublishDialog } from "../../src/views/community/PublishDialog";
 import { StudioProjectRepository } from "../../src/studio/persistence/StudioProjectRepository";
 import { BookProject } from "../../src/studio/domain/BookProject";
 import { ComicPageLayout, ComicProject } from "../../src/studio/domain/ComicProject";
@@ -106,21 +112,35 @@ switch (screen) {
   case "readerToolbar": new ReaderToolbar("Lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor", anything).mount(app); break;
   case "rewardDownload": void new DialogRewardPrompts(() => undefined, () => undefined).offerVideo("download", { premium: false }); break;
   case "rewardLink": void new DialogRewardPrompts(() => undefined, () => undefined).offerVideo("link", { premium: false, linksLeft: 4, linkLimit: 6 }); break;
-  case "home": new HomeView(library(), "Leitor Lumeo", () => undefined, () => undefined, () => undefined, { open: () => undefined, create: () => undefined }).mount(app); break;
-  case "studio": case "studioBook": case "studioComic": case "studioAi": {
-    // In memory: the simulated projects never touch this browser's storage. "studio" shows a connected AI.
+  case "home": new HomeView(library(), "Leitor Lumeo", () => undefined, () => undefined, () => undefined, { open: () => undefined, mine: () => undefined }).mount(app); break;
+  case "studio": case "studioBook": case "studioComic":
+  case "community": case "communityWork": case "communityAuthor": case "myWorks": case "moderation": case "publish": {
+    // In memory: the simulated projects and Community never touch this browser's storage or any server.
     const memory = () => { const values = new Map<string, unknown>(); return { load: async <T>(key: string) => (values.get(key) as T | undefined) ?? null, save: async <T>(key: string, value: T) => { values.set(key, value); }, remove: async (key: string) => { values.delete(key); } }; };
-    const aiStore = new AiConnectionStore(memory()), connections = new AiConnectionService(aiStore);
-    const studio = new LumeoStudio("layout", { projects: new StudioProjectRepository(memory()), connections });
+    const studio = new LumeoStudio("layout", { projects: new StudioProjectRepository(memory()), images: new MemoryStudioImageStore() });
     const long = "Lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor";
-    const book = BookProject.create(long); book.editChapter(book.chapterAt(0).id, { title: long, body: "Lorem ipsum dolor sit amet. ".repeat(40) }); book.addChapter();
+    const book = BookProject.create(long); book.editChapter(book.chapterAt(0).id, { title: long, body: "Lorem ipsum dolor sit amet. ".repeat(40) }); book.addChapter(); book.setAuthorName("Leitor Lumeo");
     const comic = ComicProject.create(long), page = comic.pageAt(0); comic.changeLayout(page.id, ComicPageLayout.HERO);
     page.panels.forEach(panel => { panel.description = long; comic.addBalloon(panel).body = long; comic.addBalloon(panel, "caption").body = long; });
     await studio.projects.save(book); await studio.projects.save(comic);
-    if (screen === "studio") await aiStore.save({ provider: "anthropic", model: "claude-opus-5-5", credential: { method: "api-key", apiKey: "sk-ant-x" }, connectedAt: new Date().toISOString() });
+    const author = { uid: "author-1", penName: long, bio: `${long}. ${long}.`, photoUrl: null, photoSource: "none" as const, status: "active" as const };
+    const work = { authorUid: "author-1", authorName: long, kind: "comic" as const, title: long, synopsis: `${long}. `.repeat(5), genre: "fantasy", coverUrl: covers.tall,
+      driveUrl: "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQ/view", format: "cbz" as const, aiUsage: "assisted" as const, aiNotes: long, likes: 1234, comments: 0, publishedAt: "2026-11-20T10:00:00Z" };
+    const api = new PreviewCommunityApi("layout-user", { authors: [author], works: [{ ...work, status: "published" }, { ...work, kind: "book", genre: "romance", status: "published", aiUsage: "none" }, { ...work, status: "pending" }] });
+    const community = new LumeoCommunity(api, { displayName: "Leitor Lumeo", photoUrl: null }, memory());
+    const first = (await api.feed({})).works[0]!;
+    if (screen === "communityWork") { await api.comment(first.id, long, "comment"); const [parent] = await api.comments(first.id); await api.comment(first.id, long, "suggestion", parent?.id); }
+    if (screen === "moderation") await api.report("work", first.id, "copyright", long);
+    if (screen === "myWorks" || screen === "publish") await api.saveProfile({ penName: "Leitor Lumeo", bio: long, photoUrl: null, photoSource: "none" });
+    const nav = { feed: () => undefined, work: () => undefined, author: () => undefined, myWorks: () => undefined, moderation: () => undefined, studio: () => undefined };
     const id = screen === "studioBook" ? book.id : screen === "studioComic" ? comic.id : null;
-    new StudioView(studio, id, { home: () => undefined, open: () => undefined }).mount(app);
-    if (screen === "studioAi") void new AiConnectionDialog(connections, studio.accountLogin).open();
+    if (screen.startsWith("studio")) new StudioView(studio, id, { home: () => undefined, open: () => undefined }).mount(app);
+    if (screen === "community") new CommunityView(community, nav).mount(app);
+    if (screen === "communityWork") new CommunityWorkView(community, first.id, nav).mount(app);
+    if (screen === "communityAuthor") new CommunityAuthorView(community, "author-1", nav).mount(app);
+    if (screen === "myWorks") new MyWorksView(community, studio, nav).mount(app);
+    if (screen === "moderation") new ModerationView(community, nav).mount(app);
+    if (screen === "publish") { new MyWorksView(community, studio, nav).mount(app); void openPublishDialog(community, studio, { kind: "comic", project: comic, work: null }); }
     break;
   }
   case "rewardLimit": void new DialogRewardPrompts(() => undefined, () => undefined).limitReached({ premium: false, linkLimit: 6 }); break;

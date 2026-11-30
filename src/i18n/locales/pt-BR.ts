@@ -2,6 +2,7 @@ import { EXTERNAL_LIBRARY_PT } from "../ExternalLibraryTranslations";
 import { INTERFACE_PT } from "./interface";
 import { SCREENS_PT } from "./screens";
 import { STUDIO_PT } from "./studio";
+import { COMMUNITY_PT } from "./community";
 
 /**
  * Base catalogue for the interface. Content from user books is deliberately
@@ -13,6 +14,7 @@ export const PT_BR = {
   ...INTERFACE_PT,
   ...SCREENS_PT,
   ...STUDIO_PT,
+  ...COMMUNITY_PT,
   "reader.back": "Voltar para biblioteca", "reader.pagePicker": "Ir para uma página", "reader.settings": "Configurações de leitura",
   "reader.navigation": "Abrir sumário, busca e mapa", "reader.notebook": "Abrir Caderno", "reader.bookmark": "Marcar posição",
   "reader.study": "Abrir marcações", "reader.previousPage": "Página anterior", "reader.nextPage": "Próxima página", "reader.previousSpread": "Página dupla anterior", "reader.nextSpread": "Próxima página dupla",

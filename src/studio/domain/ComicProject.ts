@@ -1,9 +1,9 @@
-import { StudioProject, field, list, studioId, text, type StudioProjectRecord } from "./StudioProject";
+import { StudioProject, coverFrom, field, list, studioId, text, type StudioCoverData, type StudioProjectRecord } from "./StudioProject";
 
 export type ComicBalloonKind = "speech" | "thought" | "caption";
 export const COMIC_BALLOON_KINDS: readonly ComicBalloonKind[] = ["speech", "thought", "caption"];
 
-/** A balloon of a panel: who speaks (none for a caption) and what. */
+/** A balloon of a panel: who speaks (none for a caption) and what. Drawn over the panel's image. */
 export class ComicBalloon {
   public constructor(public readonly id: string, public kind: ComicBalloonKind, public speaker: string, public body: string) {}
 
@@ -18,26 +18,38 @@ export class ComicBalloon {
   }
 }
 
-/** One panel: what it shows (the script line the artist draws from) and its balloons. The
- *  drawing itself is a later step (see docs/STUDIO.md, "Próximos passos"). */
+/** How an image fills its panel: cut to fill it, or whole with margins. */
+export type ComicImageFit = "cover" | "contain";
+
+/**
+ * One panel: an image imported from the device (the art, drawn in any app), what it shows (the
+ * script line) and its balloons. The image itself lives in StudioImageStore; the panel keeps its id.
+ */
 export class ComicPanel {
-  public constructor(public readonly id: string, public description: string, public readonly balloons: ComicBalloon[] = []) {}
+  public constructor(public readonly id: string, public description: string, public readonly balloons: ComicBalloon[] = [],
+    public imageId: string | null = null, public fit: ComicImageFit = "cover") {}
 
-  public isBlank(): boolean { return !this.description.trim() && this.balloons.every(balloon => !balloon.body.trim() && !balloon.speaker.trim()); }
+  public isBlank(): boolean {
+    return !this.imageId && !this.description.trim() && this.balloons.every(balloon => !balloon.body.trim() && !balloon.speaker.trim());
+  }
 
-  public toJSON(): unknown { return { id: this.id, description: this.description, balloons: this.balloons.map(balloon => balloon.toJSON()) }; }
+  public toJSON(): unknown {
+    return { id: this.id, description: this.description, imageId: this.imageId, fit: this.fit, balloons: this.balloons.map(balloon => balloon.toJSON()) };
+  }
 
   public static fromJSON(value: unknown): ComicPanel {
-    return new ComicPanel(text(field(value, "id")) || studioId(), text(field(value, "description"), 4000), list(field(value, "balloons")).map(ComicBalloon.fromJSON));
+    return new ComicPanel(text(field(value, "id")) || studioId(), text(field(value, "description"), 4000), list(field(value, "balloons")).map(ComicBalloon.fromJSON),
+      text(field(value, "imageId"), 80) || null, field(value, "fit") === "contain" ? "contain" : "cover");
   }
 }
 
 export type ComicLayoutId = "single" | "two-rows" | "three-rows" | "grid" | "hero";
 
-/** How a page is divided. Each layout says how many panels it has; the editor draws it. */
+/** How a page is divided. Each layout says how many panels it has; PageGeometry places them. */
 export class ComicPageLayout {
   private static readonly ALL = new Map<string, ComicPageLayout>();
 
+  /** One panel filling the page: also the way to bring in a page drawn whole elsewhere. */
   public static readonly SINGLE = new ComicPageLayout("single", 1);
   public static readonly TWO_ROWS = new ComicPageLayout("two-rows", 2);
   public static readonly THREE_ROWS = new ComicPageLayout("three-rows", 3);
@@ -81,16 +93,13 @@ export class ComicPage {
   }
 }
 
-/** A panel as the AI scripts it, before it is written into the page. */
-export interface ComicPanelScript { description: string; balloons: { kind: ComicBalloonKind; speaker: string; body: string }[] }
-
 /** A comic created in the Studio: an ordered list of pages. A comic always has one page. */
 export class ComicProject extends StudioProject {
   public readonly kind = "comic" as const;
   private readonly pageList: ComicPage[];
 
-  private constructor(id: string, title: string, createdAt: string, updatedAt: string, pages: ComicPage[]) {
-    super(id, title, createdAt, updatedAt);
+  private constructor(id: string, title: string, createdAt: string, updatedAt: string, pages: ComicPage[], authorName = "", cover?: StudioCoverData) {
+    super(id, title, createdAt, updatedAt, authorName, cover);
     this.pageList = pages.length > 0 ? pages : [ComicPage.create()];
   }
 
@@ -100,7 +109,8 @@ export class ComicProject extends StudioProject {
   }
 
   public static fromRecord(record: StudioProjectRecord): ComicProject {
-    return new ComicProject(record.id, record.title, record.createdAt, record.updatedAt, list(field(record.content, "pages")).map(ComicPage.fromJSON));
+    return new ComicProject(record.id, record.title, record.createdAt, record.updatedAt, list(field(record.content, "pages")).map(ComicPage.fromJSON),
+      text(record.authorName, 80), coverFrom(record.cover));
   }
 
   public get pages(): readonly ComicPage[] { return this.pageList; }
@@ -115,6 +125,19 @@ export class ComicProject extends StudioProject {
     this.pageList.splice(after === undefined ? this.pageList.length : after + 1, 0, page); this.touch(); return page;
   }
 
+  /** Several images at once, one full page each (pages drawn whole in another app), after `after`. */
+  public addImagePages(imageIds: readonly string[], after?: number): ComicPage[] {
+    let at = after === undefined ? this.pageList.length : after + 1;
+    const added = imageIds.map(imageId => {
+      const page = new ComicPage(studioId(), ComicPageLayout.SINGLE, [new ComicPanel(studioId(), "", [], imageId, "contain")]);
+      this.pageList.splice(at++, 0, page); return page;
+    });
+    // The first, still empty page of a new comic gives way to the imported ones.
+    const first = this.pageList[0];
+    if (added.length > 0 && first && first.isBlank() && !added.includes(first)) this.pageList.splice(0, 1);
+    this.touch(); return added;
+  }
+
   /** The last page is never removed: it is emptied instead. */
   public removePage(id: string): void {
     const index = this.pageList.findIndex(page => page.id === id);
@@ -124,10 +147,19 @@ export class ComicProject extends StudioProject {
     this.touch();
   }
 
+  public movePage(id: string, offset: -1 | 1): void {
+    const from = this.pageList.findIndex(page => page.id === id), to = from + offset;
+    if (from < 0 || to < 0 || to >= this.pageList.length) return;
+    const [page] = this.pageList.splice(from, 1);
+    this.pageList.splice(to, 0, page as ComicPage); this.touch();
+  }
+
   public changeLayout(pageId: string, layout: ComicPageLayout): void { this.pageList.find(page => page.id === pageId)?.changeLayout(layout); this.touch(); }
 
   /** Panel or balloon edited in place by the editor: only the date changes here. */
   public edited(): void { this.touch(); }
+
+  public setPanelImage(panel: ComicPanel, imageId: string | null): void { panel.imageId = imageId; this.touch(); }
 
   public addBalloon(panel: ComicPanel, kind: ComicBalloonKind = "speech"): ComicBalloon {
     const balloon = new ComicBalloon(studioId(), kind, "", ""); panel.balloons.push(balloon); this.touch(); return balloon;
@@ -138,26 +170,10 @@ export class ComicProject extends StudioProject {
     if (index >= 0) { panel.balloons.splice(index, 1); this.touch(); }
   }
 
-  /** A page script from the AI, written panel by panel; panels the script does not reach stay as they were. */
-  public applyScript(pageId: string, script: readonly ComicPanelScript[]): void {
-    const page = this.pageList.find(value => value.id === pageId);
-    if (!page) return;
-    page.panels.forEach((panel, index) => {
-      const scripted = script[index];
-      if (!scripted) return;
-      panel.description = scripted.description;
-      panel.balloons.splice(0, panel.balloons.length, ...scripted.balloons.map(balloon => new ComicBalloon(studioId(), balloon.kind, balloon.speaker, balloon.body)));
-    });
-    this.touch();
-  }
+  public isBlank(): boolean { return !this.cover.imageId && this.pageList.every(page => page.isBlank()); }
 
-  public isBlank(): boolean { return this.pageList.every(page => page.isBlank()); }
-
-  public plainText(): string {
-    return this.pageList.map((page, pageIndex) => [`## Page ${pageIndex + 1}`, ...page.panels.map((panel, panelIndex) => [
-      `Panel ${panelIndex + 1}: ${panel.description}`,
-      ...panel.balloons.map(balloon => `  [${balloon.kind}] ${balloon.speaker ? `${balloon.speaker}: ` : ""}${balloon.body}`),
-    ].join("\n"))].join("\n")).join("\n\n");
+  protected contentImageIds(): string[] {
+    return this.pageList.flatMap(page => page.panels.map(panel => panel.imageId)).filter((id): id is string => Boolean(id));
   }
 
   protected content(): unknown { return { pages: this.pageList.map(page => page.toJSON()) }; }

@@ -1,7 +1,6 @@
 import type { TranslationKey } from "../../i18n/I18nManager";
-import { COMIC_BALLOON_KINDS, ComicPageLayout, type ComicBalloonKind, type ComicLayoutId, type ComicPanel, type ComicPanelScript, type ComicProject } from "../../studio/domain/ComicProject";
+import { COMIC_BALLOON_KINDS, ComicPageLayout, type ComicBalloonKind, type ComicLayoutId, type ComicPanel, type ComicProject } from "../../studio/domain/ComicProject";
 import type { LumeoStudio } from "../../studio/LumeoStudio";
-import type { AiAssistAction } from "./AiAssistPanel";
 import { StudioEditor } from "./StudioEditor";
 import { button, el, labelled, tr } from "./StudioDom";
 
@@ -14,14 +13,15 @@ const BALLOON_KEYS: Readonly<Record<ComicBalloonKind, TranslationKey>> = {
 };
 
 /**
- * Editor de HQs: one page at a time, its layout, and each panel with what it shows and its
- * balloons. The AI can script the whole page. This is the script stage; drawing in the panels
- * (a canvas engine such as Konva) is the next step (docs/STUDIO.md).
+ * Editor de HQs: one page at a time, its layout, and each panel with its image (art drawn in
+ * any app, imported from the device), what it shows and its balloons. Whole pages drawn elsewhere
+ * come in at once with "Importar páginas" (one image per page). The export draws the pages.
  */
 export class ComicEditor extends StudioEditor<ComicProject> {
   private pageIndex = 0;
+  private readonly note = el("p", "studio-panel__note");
 
-  public constructor(project: ComicProject, studio: LumeoStudio, onBack: () => void) { super(project, studio, onBack); }
+  public constructor(project: ComicProject, studio: LumeoStudio, onBack: () => void) { super(project, studio, onBack); this.note.setAttribute("role", "status"); }
 
   protected className(): string { return "studio-comic-editor"; }
 
@@ -49,15 +49,50 @@ export class ComicEditor extends StudioEditor<ComicProject> {
         this.project.removePage(page.id); this.changed(); this.paintBody();
       }));
 
+    const order = el("div", "studio-panel__actions studio-comic-editor__order");
+    const earlier = button("button button--secondary", tr("studio.comic.moveEarlier"), () => { this.project.movePage(page.id, -1); this.pageIndex--; this.changed(); this.paintBody(); });
+    earlier.disabled = this.pageIndex === 0;
+    const later = button("button button--secondary", tr("studio.comic.moveLater"), () => { this.project.movePage(page.id, 1); this.pageIndex++; this.changed(); this.paintBody(); });
+    later.disabled = this.pageIndex >= pages.length - 1;
+    const importPages = button("button button--primary", tr("studio.comic.importPages"), () => void (async () => {
+      this.note.textContent = "";
+      const ids = await this.importImages(true, this.note);
+      if (ids.length === 0) return;
+      const added = this.project.addImagePages(ids, this.pageIndex);
+      this.pageIndex = this.project.pages.indexOf(added[0]!); this.changed(); this.paintBody();
+      this.note.textContent = tr("studio.comic.pagesImported", { count: ids.length });
+    })());
+    order.append(importPages, earlier, later);
+
     const sheet = el("div", "studio-comic-page"); sheet.dataset.layout = page.layout.id;
     page.panels.forEach((panel, index) => sheet.append(this.panel(panel, index)));
-    this.body.replaceChildren(nav, tools, sheet, el("p", "studio-comic-editor__soon", tr("studio.comic.artSoon")));
+    this.body.replaceChildren(nav, tools, order, this.note, sheet);
   }
 
   private panel(panel: ComicPanel, index: number): HTMLElement {
     const cell = el("article", "studio-comic-panel");
     cell.append(el("h3", "studio-comic-panel__title", tr("studio.comic.panel", { number: index + 1 })));
-    const description = el("textarea", "input studio-comic-panel__description"); description.rows = 3; description.value = panel.description;
+    const art = el("div", "studio-comic-panel__art");
+    const paintArt = (): void => {
+      art.replaceChildren();
+      if (panel.imageId) {
+        const image = el("img"); image.alt = tr("studio.comic.panelImage", { number: index + 1 }); image.loading = "lazy";
+        void this.urls.forImage(this.studio.images, panel.imageId).then(url => { image.src = url; });
+        const fit = button("link-button", tr(panel.fit === "cover" ? "studio.comic.fitContain" : "studio.comic.fitCover"), () => { panel.fit = panel.fit === "cover" ? "contain" : "cover"; this.project.edited(); this.changed(); paintArt(); });
+        const remove = button("link-button", tr("studio.comic.removeImage"), () => { this.project.setPanelImage(panel, null); this.changed(); paintArt(); });
+        image.dataset.fit = panel.fit;
+        const row = el("div", "studio-comic-panel__art-actions"); row.append(fit, remove);
+        art.append(image, row);
+      } else {
+        art.append(button("button button--secondary studio-comic-panel__pick", tr("studio.comic.addImage"), () => void (async () => {
+          this.note.textContent = "";
+          const [id] = await this.importImages(false, this.note);
+          if (id) { this.project.setPanelImage(panel, id); this.changed(); paintArt(); }
+        })()));
+      }
+    };
+    paintArt();
+    const description = el("textarea", "input studio-comic-panel__description"); description.rows = 2; description.value = panel.description;
     description.addEventListener("input", () => { panel.description = description.value; this.project.edited(); this.changed(); });
     const balloons = el("div", "studio-comic-panel__balloons");
     const paintBalloons = (): void => {
@@ -78,21 +113,8 @@ export class ComicEditor extends StudioEditor<ComicProject> {
       }));
     };
     paintBalloons();
-    cell.append(labelled(tr("studio.comic.panelDescription"), description), balloons,
+    cell.append(art, labelled(tr("studio.comic.panelDescription"), description), balloons,
       button("link-button studio-comic-panel__add", tr("studio.comic.addBalloon"), () => { this.project.addBalloon(panel); this.changed(); paintBalloons(); }));
     return cell;
-  }
-
-  protected assistActions(): readonly AiAssistAction[] {
-    return [{ label: "studio.ai.scriptPage", run: async (idea, signal) => {
-      const page = this.project.pageAt(this.pageIndex);
-      const script = await this.studio.assistant.scriptPage(this.project, page, idea, signal);
-      return { preview: ComicEditor.preview(script), accept: { label: "studio.ai.apply", run: () => { this.project.applyScript(page.id, script); this.changed(); this.paintBody(); } } };
-    } }];
-  }
-
-  private static preview(script: readonly ComicPanelScript[]): string {
-    return script.map((panel, index) => [`${tr("studio.comic.panel", { number: index + 1 })}: ${panel.description}`,
-      ...panel.balloons.map(balloon => `  ${balloon.speaker ? `${balloon.speaker}: ` : `(${tr(BALLOON_KEYS[balloon.kind])}) `}${balloon.body}`)].join("\n")).join("\n\n");
   }
 }

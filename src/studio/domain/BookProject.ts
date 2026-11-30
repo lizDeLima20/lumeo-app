@@ -1,4 +1,4 @@
-import { StudioProject, field, list, studioId, text, type StudioProjectRecord } from "./StudioProject";
+import { StudioProject, coverFrom, field, list, studioId, text, type StudioCoverData, type StudioProjectRecord } from "./StudioProject";
 
 /** One chapter of a book being written. */
 export class BookChapter {
@@ -18,8 +18,8 @@ export class BookProject extends StudioProject {
   public readonly kind = "book" as const;
   private readonly chapterList: BookChapter[];
 
-  private constructor(id: string, title: string, createdAt: string, updatedAt: string, chapters: BookChapter[]) {
-    super(id, title, createdAt, updatedAt);
+  private constructor(id: string, title: string, createdAt: string, updatedAt: string, chapters: BookChapter[], authorName = "", cover?: StudioCoverData) {
+    super(id, title, createdAt, updatedAt, authorName, cover);
     this.chapterList = chapters.length > 0 ? chapters : [new BookChapter(studioId(), "", "")];
   }
 
@@ -29,7 +29,8 @@ export class BookProject extends StudioProject {
   }
 
   public static fromRecord(record: StudioProjectRecord): BookProject {
-    return new BookProject(record.id, record.title, record.createdAt, record.updatedAt, list(field(record.content, "chapters")).map(BookChapter.fromJSON));
+    return new BookProject(record.id, record.title, record.createdAt, record.updatedAt, list(field(record.content, "chapters")).map(BookChapter.fromJSON),
+      text(record.authorName, 80), coverFrom(record.cover));
   }
 
   public get chapters(): readonly BookChapter[] { return this.chapterList; }
@@ -65,19 +66,15 @@ export class BookProject extends StudioProject {
     this.touch();
   }
 
-  /** Text the AI wrote, added at the end of a chapter as a new paragraph. */
-  public appendToChapter(id: string, addition: string): void {
-    const chapter = this.chapter(id), extra = addition.trim();
-    if (!chapter || !extra) return;
-    chapter.body = chapter.body.trim() ? `${chapter.body.replace(/\s+$/, "")}\n\n${extra}` : extra;
-    this.touch();
+  /** Chapters moved by the editor's arrows: -1 earlier, +1 later. */
+  public moveChapter(id: string, offset: -1 | 1): void {
+    const from = this.chapterList.findIndex(chapter => chapter.id === id), to = from + offset;
+    if (from < 0 || to < 0 || to >= this.chapterList.length) return;
+    const [chapter] = this.chapterList.splice(from, 1);
+    this.chapterList.splice(to, 0, chapter as BookChapter); this.touch();
   }
 
-  public isBlank(): boolean { return this.chapterList.every(chapter => !chapter.title.trim() && !chapter.body.trim()); }
-
-  public plainText(): string {
-    return this.chapterList.map((chapter, index) => `# ${chapter.title || `${index + 1}`}\n\n${chapter.body}`).join("\n\n");
-  }
+  public isBlank(): boolean { return !this.cover.imageId && this.chapterList.every(chapter => !chapter.title.trim() && !chapter.body.trim()); }
 
   protected content(): unknown { return { chapters: this.chapterList.map(chapter => chapter.toJSON()) }; }
 }
