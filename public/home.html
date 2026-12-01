@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Lumeo: leia livros, HQs, mangás e ouça audiolivros das suas pastas do Google Drive, no Android, com leitura offline.">
+  <meta name="theme-color" content="#5946b2">
+  <link rel="canonical" href="https://lumeoreader.com/">
+  <link rel="icon" href="/icons/favicon-48.png" sizes="48x48" type="image/png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Lumeo">
+  <meta property="og:title" content="Lumeo: sua biblioteca de livros, HQs e audiolivros">
+  <meta property="og:description" content="Leia livros, HQs, mangás e ouça audiolivros das suas pastas do Google Drive, com leitura offline.">
+  <meta property="og:url" content="https://lumeoreader.com/">
+  <meta property="og:image" content="https://lumeoreader.com/icons/icon-512.png">
+  <title>Lumeo: livros, HQs e audiolivros do seu Google Drive</title>
+  <style>
+    :root{--primary:#5946b2;--primary-dark:#3f318c;--soft:#eeebfb;--text:#24212f;--muted:#5d5870;--surface:#fff;--bg:#f7f7fb;--border:#e2def0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text);background:var(--bg);color-scheme:light dark}
+    @media(prefers-color-scheme:dark){:root{--primary:#a894ff;--primary-dark:#c4b8ff;--soft:#29223f;--text:#f4f1ff;--muted:#bdb6d3;--surface:#1b1823;--bg:#100e16;--border:#332d45}}
+    *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;line-height:1.6;background:var(--bg);color:var(--text)}
+    a{color:var(--primary);overflow-wrap:anywhere}a:focus-visible{outline:3px solid var(--primary);outline-offset:3px;border-radius:.3rem}
+    .wrap{width:min(100% - 2rem,64rem);margin:0 auto}
+    header.top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.6rem 1rem;padding:1rem 0}
+    .brand{display:flex;align-items:center;gap:.6rem;color:var(--text);font-weight:800;font-size:1.25rem;text-decoration:none}.brand img{width:2.4rem;height:2.4rem;border-radius:.6rem}
+    .langs{display:flex;flex-wrap:wrap;gap:.2rem .9rem;font-size:.92rem}
+    .hero{display:grid;gap:1.2rem;padding:clamp(1.5rem,6vw,4rem) 0 2rem;text-align:center;justify-items:center}
+    .hero img{width:clamp(5rem,22vw,7.5rem);height:auto;border-radius:1.4rem;box-shadow:0 1rem 2.5rem rgba(89,70,178,.28)}
+    h1{margin:0;font-size:clamp(1.9rem,7vw,3.2rem);line-height:1.1;letter-spacing:-.03em;max-width:40rem;overflow-wrap:anywhere}
+    .lead{margin:0;max-width:38rem;color:var(--muted);font-size:clamp(1.02rem,3.6vw,1.2rem)}
+    .cta{display:flex;flex-wrap:wrap;justify-content:center;gap:.7rem}
+    .button{display:inline-flex;align-items:center;justify-content:center;min-height:3rem;padding:.7rem 1.3rem;border-radius:.8rem;font-weight:750;text-decoration:none;text-align:center;max-width:100%}
+    .button--primary{background:var(--primary);color:#fff}.button--primary:hover{background:var(--primary-dark)}
+    @media(prefers-color-scheme:dark){.button--primary{color:#16121f}}
+    .button--ghost{border:1px solid var(--border);background:var(--surface);color:var(--text)}
+    h2{margin:0 0 1rem;font-size:clamp(1.35rem,4.6vw,1.8rem);line-height:1.2}
+    section{padding:2rem 0}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:1rem}
+    .card{padding:1.2rem;border:1px solid var(--border);border-radius:1rem;background:var(--surface);min-width:0}
+    .card h3{margin:.4rem 0 .3rem;font-size:1.08rem;line-height:1.3}.card p{margin:0;color:var(--muted)}.icon{font-size:1.6rem;line-height:1}
+    .panel{padding:clamp(1.1rem,4vw,1.8rem);border-radius:1.1rem;background:var(--soft);border:1px solid var(--border)}
+    .panel ul{margin:.4rem 0 0;padding-left:1.2rem}.panel li{margin:.35rem 0}
+    footer{padding:2rem 0 3rem;border-top:1px solid var(--border);color:var(--muted);font-size:.95rem}
+    footer nav{display:flex;flex-wrap:wrap;gap:.4rem 1.2rem;margin-bottom:.8rem}
+    .t{display:none}div.t-pt-BR{display:block}span.t-pt-BR{display:inline}
+    body:has(#pt-PT:target) .t-pt-BR,body:has(#en:target) .t-pt-BR,body:has(#es:target) .t-pt-BR{display:none}
+    body:has(#pt-PT:target) div.t-pt-PT,body:has(#en:target) div.t-en,body:has(#es:target) div.t-es{display:block}
+    body:has(#pt-PT:target) span.t-pt-PT,body:has(#en:target) span.t-en,body:has(#es:target) span.t-es{display:inline}
+    @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+  </style>
+  <script src="/home.js" defer></script>
+</head>
+<body>
+  <i id="pt-BR"></i><i id="pt-PT"></i><i id="en"></i><i id="es"></i>
+  <div class="wrap">
+    <header class="top">
+      <a class="brand" href="/"><img src="/icons/icon-192.png" alt="" width="40" height="40">Lumeo</a>
+      <nav class="langs" aria-label="Idioma / Language"><a href="#pt-BR" hreflang="pt-BR">Português (Brasil)</a><a href="#pt-PT" hreflang="pt-PT">Português (Portugal)</a><a href="#en" hreflang="en">English</a><a href="#es" hreflang="es">Español</a></nav>
+    </header>
+
+<div class="t t-pt-BR" lang="pt-BR">
+    <section class="hero">
+      <img src="/icons/lumeo-logo.png" alt="Logo do Lumeo" width="120" height="120">
+      <h1>Seus livros, HQs e audiolivros do Google Drive, num só lugar</h1>
+      <p class="lead">O Lumeo é um aplicativo Android de leitura. Você adiciona as suas pastas do Google Drive e lê livros, HQs e mangás ou ouve audiolivros, inclusive sem internet.</p>
+      <div class="cta"><a class="button button--primary" href="https://play.google.com/store/apps/details?id=com.lumeo.reader">Baixar no Google Play</a><a class="button button--ghost" href="#recursos-pt-BR">Conhecer os recursos</a></div>
+    </section>
+    <section id="recursos-pt-BR" aria-labelledby="recursos-titulo-pt-BR">
+      <h2 id="recursos-titulo-pt-BR">O que o Lumeo faz</h2>
+      <div class="grid">
+        <article class="card"><div class="icon" aria-hidden="true">📁</div><h3>Biblioteca do Google Drive</h3><p>Adicione pastas com livros, HQs, mangás e audiolivros. O Lumeo organiza tudo por pastas e gêneros.</p></article>
+        <article class="card"><div class="icon" aria-hidden="true">📖</div><h3>Leitor de livros</h3><p>EPUB e PDF com virar de páginas, tamanho de letra, tema claro ou escuro, significado e tradução de palavras.</p></article>
+        <article class="card"><div class="icon" aria-hidden="true">💬</div><h3>HQs e mangás</h3><p>CBZ, CBR e PDF página a página, em tela cheia.</p></article>
+        <article class="card"><div class="icon" aria-hidden="true">🎧</div><h3>Audiolivros</h3><p>Ouça com a tela desligada, com controles na notificação e na tela de bloqueio.</p></article>
+        <article class="card"><div class="icon" aria-hidden="true">📶</div><h3>Leitura offline</h3><p>Baixe o que quiser ler: os arquivos ficam no seu celular.</p></article>
+        <article class="card"><div class="icon" aria-hidden="true">⏰</div><h3>Lembretes de leitura</h3><p>Escolha os dias e o horário, e o Lumeo lembra você de ler.</p></article>
+      </div>
+    </section>
+    <section aria-labelledby="privacidade-titulo-pt-BR">
+      <div class="panel">
+        <h2 id="privacidade-titulo-pt-BR">Privacidade e Google Drive</h2>
+        <ul>
+          <li>O Lumeo só lê as pastas que você adiciona e nunca cria, altera, move ou exclui nada no seu Google Drive.</li>
+          <li>Seus livros, HQs e audiolivros vão direto do Google Drive para o seu celular: não passam pelos servidores do Lumeo.</li>
+          <li>O Lumeo não vende dados pessoais. Detalhes na <a href="/privacy">Política de Privacidade</a>.</li>
+        </ul>
+      </div>
+    </section>
+    <section aria-labelledby="premium-titulo-pt-BR">
+      <h2 id="premium-titulo-pt-BR">Lumeo Premium</h2>
+      <p>O Lumeo é gratuito, com anúncios discretos. O Premium, assinatura anual pelo Google Play, tira os anúncios.</p>
+    </section>
+    <section aria-labelledby="suporte-titulo-pt-BR">
+      <h2 id="suporte-titulo-pt-BR">Suporte</h2>
+      <p>Dúvidas, sugestões ou problemas: escreva para <a href="mailto:delima20k@gmail.com">delima20k@gmail.com</a>. Para excluir sua conta e seus dados, use Configurações no aplicativo ou a <a href="/excluir-conta">página de exclusão de conta</a>.</p>
+    </section>
+</div>
+
+<div class="t t-pt-PT" lang="pt-PT">
+    <section class="hero">
+      <img src="/icons/lumeo-logo.png" alt="Logótipo do Lumeo" width="120" height="120">
+      <h1>Os seus livros, BD e audiolivros do Google Drive, num só lugar</h1>
+      <p class="lead">O Lumeo é uma aplicação Android de leitura. Adiciona as suas pastas do Google Drive e lê livros, BD e mangá ou ouve audiolivros, mesmo sem internet.</p>
+      <div class="cta"><a class="button button--primary" href="https://play.google.com/store/apps/details?id=com.lumeo.reader">Transferir no Google Play</a><a class="button button--ghost" href="#recursos-pt-PT">Conhecer as funcionalidades</a></div>
+    </section>
+    <section id="recursos-pt-PT" aria-labelledby="recursos-titulo-pt-PT">
+      <h2 id="recursos-titulo-pt-PT">O que o Lumeo faz</h2>
+      <div class="grid">
+        <article class="card"><div class="icon" aria-hidden="true">📁</div><h3>Biblioteca do Google Drive</h3><p>Adicione pastas com livros, BD, mangá e audiolivros. O Lumeo organiza tudo por pastas e géneros.</p></article>
+        <article class="card"><div class="icon" aria-hidden="true">📖</div><h3>Leitor de livros</h3><p>EPUB e PDF com folhear de páginas, tamanho de letra, tema claro ou escuro, significado e tradução de palavras.</p></article>
+        <article class="card"><div class="icon" aria-hidden="true">💬</div><h3>BD e mangá</h3><p>CBZ, CBR e PDF página a página, em ecrã inteiro.</p></article>
+        <article class="card"><div class="icon" aria-hidden="true">🎧</div><h3>Audiolivros</h3><p>Ouça com o ecrã desligado, com controlos na notificação e no ecrã de bloqueio.</p></article>
+        <article class="card"><div class="icon" aria-hidden="true">📶</div><h3>Leitura offline</h3><p>Transfira o que quiser ler: os ficheiros ficam no seu telemóvel.</p></article>
+        <article class="card"><div class="icon" aria-hidden="true">⏰</div><h3>Lembretes de leitura</h3><p>Escolha os dias e a hora, e o Lumeo lembra-o de ler.</p></article>
+      </div>
+    </section>
+    <section aria-labelledby="privacidade-titulo-pt-PT">
+      <div class="panel">
+        <h2 id="privacidade-titulo-pt-PT">Privacidade e Google Drive</h2>
+        <ul>
+          <li>O Lumeo só lê as pastas que adiciona e nunca cria, altera, move nem elimina nada no seu Google Drive.</li>
+          <li>Os seus livros, BD e audiolivros vão diretamente do Google Drive para o seu telemóvel: não passam pelos servidores do Lumeo.</li>
+          <li>O Lumeo não vende dados pessoais. Detalhes na <a href="/privacy#pt-PT">Política de Privacidade</a>.</li>
+        </ul>
+      </div>
+    </section>
+    <section aria-labelledby="premium-titulo-pt-PT">
+      <h2 id="premium-titulo-pt-PT">Lumeo Premium</h2>
+      <p>O Lumeo é gratuito, com anúncios discretos. O Premium, subscrição anual no Google Play, retira os anúncios.</p>
+    </section>
+    <section aria-labelledby="suporte-titulo-pt-PT">
+      <h2 id="suporte-titulo-pt-PT">Apoio</h2>
+      <p>Dúvidas, sugestões ou problemas: escreva para <a href="mailto:delima20k@gmail.com">delima20k@gmail.com</a>. Para eliminar a sua conta e os seus dados, use as Definições na aplicação ou a <a href="/excluir-conta#pt-PT">página de eliminação de conta</a>.</p>
+    </section>
+</div>
+
+<div class="t t-en" lang="en">
+    <section class="hero">
+      <img src="/icons/lumeo-logo.png" alt="Lumeo logo" width="120" height="120">
+      <h1>Your books, comics and audiobooks from Google Drive, in one place</h1>
+      <p class="lead">Lumeo is an Android reading app. Add your Google Drive folders and read books, comics and manga or listen to audiobooks, even offline.</p>
+      <div class="cta"><a class="button button--primary" href="https://play.google.com/store/apps/details?id=com.lumeo.reader">Get it on Google Play</a><a class="button button--ghost" href="#features-en">See the features</a></div>
+    </section>
+    <section id="features-en" aria-labelledby="features-title-en">
+      <h2 id="features-title-en">What Lumeo does</h2>
+      <div class="grid">
+        <article class="card"><div class="icon" aria-hidden="true">📁</div><h3>Google Drive library</h3><p>Add folders with books, comics, manga and audiobooks. Lumeo organizes everything by folder and genre.</p></article>
+        <article class="card"><div class="icon" aria-hidden="true">📖</div><h3>Book reader</h3><p>EPUB and PDF with page turning, text size, light or dark theme, word meanings and translation.</p></article>
+        <article class="card"><div class="icon" aria-hidden="true">💬</div><h3>Comics and manga</h3><p>CBZ, CBR and PDF page by page, full screen.</p></article>
+        <article class="card"><div class="icon" aria-hidden="true">🎧</div><h3>Audiobooks</h3><p>Listen with the screen off, with controls in the notification and on the lock screen.</p></article>
+        <article class="card"><div class="icon" aria-hidden="true">📶</div><h3>Offline reading</h3><p>Download what you want to read: the files stay on your phone.</p></article>
+        <article class="card"><div class="icon" aria-hidden="true">⏰</div><h3>Reading reminders</h3><p>Pick the days and the time, and Lumeo reminds you to read.</p></article>
+      </div>
+    </section>
+    <section aria-labelledby="privacy-title-en">
+      <div class="panel">
+        <h2 id="privacy-title-en">Privacy and Google Drive</h2>
+        <ul>
+          <li>Lumeo only reads the folders you add and never creates, changes, moves or deletes anything in your Google Drive.</li>
+          <li>Your books, comics and audiobooks go straight from Google Drive to your phone: they never pass through Lumeo's servers.</li>
+          <li>Lumeo does not sell personal data. Details in the <a href="/privacy#en">Privacy Policy</a>.</li>
+        </ul>
+      </div>
+    </section>
+    <section aria-labelledby="premium-title-en">
+      <h2 id="premium-title-en">Lumeo Premium</h2>
+      <p>Lumeo is free, with unobtrusive ads. Premium, a yearly subscription through Google Play, removes the ads.</p>
+    </section>
+    <section aria-labelledby="support-title-en">
+      <h2 id="support-title-en">Support</h2>
+      <p>Questions, ideas or problems: write to <a href="mailto:delima20k@gmail.com">delima20k@gmail.com</a>. To delete your account and data, use Settings in the app or the <a href="/excluir-conta#en">account deletion page</a>.</p>
+    </section>
+</div>
+
+<div class="t t-es" lang="es">
+    <section class="hero">
+      <img src="/icons/lumeo-logo.png" alt="Logotipo de Lumeo" width="120" height="120">
+      <h1>Tus libros, cómics y audiolibros de Google Drive, en un solo lugar</h1>
+      <p class="lead">Lumeo es una app de lectura para Android. Añades tus carpetas de Google Drive y lees libros, cómics y manga o escuchas audiolibros, incluso sin conexión.</p>
+      <div class="cta"><a class="button button--primary" href="https://play.google.com/store/apps/details?id=com.lumeo.reader">Descargar en Google Play</a><a class="button button--ghost" href="#funciones-es">Ver las funciones</a></div>
+    </section>
+    <section id="funciones-es" aria-labelledby="funciones-titulo-es">
+      <h2 id="funciones-titulo-es">Qué hace Lumeo</h2>
+      <div class="grid">
+        <article class="card"><div class="icon" aria-hidden="true">📁</div><h3>Biblioteca de Google Drive</h3><p>Añade carpetas con libros, cómics, manga y audiolibros. Lumeo lo organiza todo por carpetas y géneros.</p></article>
+        <article class="card"><div class="icon" aria-hidden="true">📖</div><h3>Lector de libros</h3><p>EPUB y PDF con paso de página, tamaño de letra, tema claro u oscuro, significado y traducción de palabras.</p></article>
+        <article class="card"><div class="icon" aria-hidden="true">💬</div><h3>Cómics y manga</h3><p>CBZ, CBR y PDF página a página, a pantalla completa.</p></article>
+        <article class="card"><div class="icon" aria-hidden="true">🎧</div><h3>Audiolibros</h3><p>Escucha con la pantalla apagada, con controles en la notificación y en la pantalla de bloqueo.</p></article>
+        <article class="card"><div class="icon" aria-hidden="true">📶</div><h3>Lectura sin conexión</h3><p>Descarga lo que quieras leer: los archivos se quedan en tu móvil.</p></article>
+        <article class="card"><div class="icon" aria-hidden="true">⏰</div><h3>Recordatorios de lectura</h3><p>Elige los días y la hora, y Lumeo te recuerda leer.</p></article>
+      </div>
+    </section>
+    <section aria-labelledby="privacidad-titulo-es">
+      <div class="panel">
+        <h2 id="privacidad-titulo-es">Privacidad y Google Drive</h2>
+        <ul>
+          <li>Lumeo solo lee las carpetas que añades y nunca crea, cambia, mueve ni elimina nada en tu Google Drive.</li>
+          <li>Tus libros, cómics y audiolibros van directamente de Google Drive a tu móvil: no pasan por los servidores de Lumeo.</li>
+          <li>Lumeo no vende datos personales. Detalles en la <a href="/privacy#es">Política de Privacidad</a>.</li>
+        </ul>
+      </div>
+    </section>
+    <section aria-labelledby="premium-titulo-es">
+      <h2 id="premium-titulo-es">Lumeo Premium</h2>
+      <p>Lumeo es gratuito, con anuncios discretos. Premium, una suscripción anual en Google Play, quita los anuncios.</p>
+    </section>
+    <section aria-labelledby="soporte-titulo-es">
+      <h2 id="soporte-titulo-es">Soporte</h2>
+      <p>Dudas, ideas o problemas: escribe a <a href="mailto:delima20k@gmail.com">delima20k@gmail.com</a>. Para eliminar tu cuenta y tus datos, usa Configuración en la app o la <a href="/excluir-conta#es">página de eliminación de cuenta</a>.</p>
+    </section>
+</div>
+
+    <footer>
+      <nav aria-label="Links"><a href="/privacy">Política de Privacidade / Privacy Policy</a><a href="/excluir-conta">Excluir conta / Delete account</a><a href="https://play.google.com/store/apps/details?id=com.lumeo.reader">Google Play</a></nav>
+      <p>© 2026 Lumeo · lumeoreader.com</p>
+    </footer>
+  </div>
+</body>
+</html>

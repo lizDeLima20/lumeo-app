@@ -1,3 +1,4 @@
+import { comingSoon } from "../features/ComingSoon";
 import type { RouteName } from "../core/Router";
 import type { NavigationItem } from "../navigation/NavigationItem";
 import { I18nManager, type TranslationKey } from "../i18n/I18nManager";
@@ -95,6 +96,12 @@ export class MobileNavigationDrawer {
     const icon = document.createElement("span"); icon.className = "drawer-link__icon"; icon.setAttribute("aria-hidden", "true");
     if (item.action === "share") icon.append(shareIcon()); else icon.textContent = item.icon;
     const label = document.createElement("span"); label.textContent = this.i18n.t(item.labelKey); button.append(icon, label);
+    // Not released yet (src/features/ComingSoon.ts): "Em breve", and it does not open.
+    if (comingSoon(item.route)) {
+      button.classList.add("drawer-link--soon"); button.setAttribute("aria-disabled", "true");
+      button.append(Object.assign(document.createElement("span"), { className: "soon-badge", textContent: this.i18n.t("community.soon") }));
+      return button;
+    }
     if (item.route && window.location.pathname === `/${item.route}`) { button.classList.add("drawer-link--current"); button.setAttribute("aria-current", "page"); }
     button.addEventListener("click", () => {
       this.close(false);

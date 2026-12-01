@@ -97,6 +97,16 @@ android {
         if (admob.getProperty('debugRewards')?.trim() == 'true') refused << 'debugRewards'
         if (refused) throw new GradleException("A bundle for Google Play cannot carry: ${refused.join('; ')}. Build it with the production ~/.lumeo/admob.properties and without -PlumeoRewardDiagnostic.")
     }
+    // The isolated drive.file / document-picker prototype (docs/GOOGLE_OAUTH_VERIFICATION.md): a debug
+    // APK asked for on purpose, never a bundle, never together with the rewarded diagnostic.
+    def drivePickerProbe = project.findProperty('lumeoDrivePickerProbe') == 'true'
+    if (drivePickerProbe) {
+        if (bundling) throw new GradleException('lumeoDrivePickerProbe is for test APKs only, never a bundle')
+        if (rewardPreview) throw new GradleException('lumeoDrivePickerProbe and lumeoRewardDiagnostic are built separately')
+        sourceSets.debug.java.srcDirs += 'src/drivePickerProbe/java'
+        sourceSets.debug.manifest.srcFile 'src/drivePickerProbe/AndroidManifest.xml'
+        sourceSets.testDebug.java.srcDirs += 'src/drivePickerProbeTest/java'
+    }
     if (rewardPreview) {
         if (bundling) throw new GradleException('lumeoRewardDiagnostic is for test APKs only, never a bundle')
         sourceSets.debug.java.srcDirs += 'src/rewardDiagnostic/java'

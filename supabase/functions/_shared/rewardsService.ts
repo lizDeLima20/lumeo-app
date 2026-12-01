@@ -69,6 +69,14 @@ export function sameAdUnit(configured: string, reported: string): boolean {
 export function linkKey(folderId: string): string { return createHash("sha256").update(`lumeo-link:${folderId}`).digest("hex"); }
 /** An audiobook chapter: its Drive file, kept only as a hash. */
 export function audioChapterKey(fileId: string): string { return createHash("sha256").update(`lumeo-audio-chapter:${fileId}`).digest("hex"); }
+/**
+ * A newer app sends "~" and the same SHA-256 (made on the phone), so the Drive id never leaves the
+ * device; older apps send the id and it is hashed here. Both give the same key: nothing is charged twice.
+ * The "~" form is refused by servers older than this one (INVALID_ARGUMENT), never mis-keyed.
+ */
+const PREHASHED = /^~([0-9a-f]{64})$/;
+export function linkKeyOf(value: string): string { return PREHASHED.exec(value)?.[1] ?? linkKey(value); }
+export function audioChapterKeyOf(value: string): string { return PREHASHED.exec(value)?.[1] ?? audioChapterKey(value); }
 
 export interface AdStatus {
   premium: boolean; downloadCredits: number; linkCredits: number; linksUsed: number; linkLimit: number; linksLeft: number;
@@ -179,7 +187,7 @@ function text(value: unknown, pattern: RegExp, name: string): string {
 }
 /** A download's id (a UUID the app makes), a link's ("link:" and its Google Drive folder id), a device
  *  import's ("local:" and a UUID) or an audiobook's ("audio:" and the Drive folder of its chapters). */
-function holdId(value: unknown): string { return text(value, /^(link:[A-Za-z0-9_-]{10,200}|audio:[A-Za-z0-9_-]{10,200}|local:[A-Za-z0-9-]{8,64}|[A-Za-z0-9-]{8,64})$/, "ID"); }
+function holdId(value: unknown): string { return text(value, /^(link:(?:~[0-9a-f]{64}|[A-Za-z0-9_-]{10,200})|audio:(?:~[0-9a-f]{64}|[A-Za-z0-9_-]{10,200})|local:[A-Za-z0-9-]{8,64}|[A-Za-z0-9-]{8,64})$/, "ID"); }
 const kindOfId = (id: string): RewardKind => id.startsWith("link:") ? "link" : id.startsWith("local:") ? "local" : id.startsWith("audio:") ? "audio" : "download";
 
 interface CreditsRow { download_credits: number; link_credits: number; local_credits: number; local_done: number; audio_credits: number }
@@ -248,7 +256,7 @@ export class RewardsService {
         return { ...await this.read(sql, user.uid), ok: true };
       }
       if (kind === "audio") {
-        const book = audioChapterKey(id.slice(6));
+        const book = audioChapterKeyOf(id.slice(6));
         const [opened] = await sql.query<{ state: string }>("select state from premium.reward_audio_chapters where uid = $1 and chapter_key = $2", [user.uid, book]);
         // Released before (here or on another device, going back or hearing it again), or being released now: never charged twice.
         if (opened) return { ...await this.read(sql, user.uid), ok: true, free: opened.state === "committed" };
@@ -258,7 +266,7 @@ export class RewardsService {
         await sql.query("insert into premium.reward_audio_chapters (uid, chapter_key, state, paid, expires_at, created_at) values ($1, $2, 'held', $3, $4, $5)", [user.uid, book, paid, iso(now + HOLD_MS), iso(now)]);
         return { ...await this.read(sql, user.uid), ok: true };
       }
-      const key = linkKey(id.slice(5));
+      const key = linkKeyOf(id.slice(5));
       const [known] = await sql.query<{ state: string }>("select state from premium.reward_links where uid = $1 and link_key = $2", [user.uid, key]);
       // Imported before (here or on another device), or being imported right now: no second charge.
       if (known) return { ...await this.read(sql, user.uid), ok: true, free: known.state === "committed" };
@@ -275,8 +283,8 @@ export class RewardsService {
   public async commit(user: FirebaseUser, id: string): Promise<{ ok: true }> {
     await this.deps.sql.transaction(async sql => {
       await lockAccount(sql, user.uid);
-      if (id.startsWith("link:")) await sql.query("update premium.reward_links set state = 'committed', expires_at = null where uid = $1 and link_key = $2 and state = 'held'", [user.uid, linkKey(id.slice(5))]);
-      else if (id.startsWith("audio:")) await sql.query("update premium.reward_audio_chapters set state = 'committed', expires_at = null where uid = $1 and chapter_key = $2 and state = 'held'", [user.uid, audioChapterKey(id.slice(6))]);
+      if (id.startsWith("link:")) await sql.query("update premium.reward_links set state = 'committed', expires_at = null where uid = $1 and link_key = $2 and state = 'held'", [user.uid, linkKeyOf(id.slice(5))]);
+      else if (id.startsWith("audio:")) await sql.query("update premium.reward_audio_chapters set state = 'committed', expires_at = null where uid = $1 and chapter_key = $2 and state = 'held'", [user.uid, audioChapterKeyOf(id.slice(6))]);
       else if (id.startsWith("local:")) {
         const done = await sql.query("delete from premium.reward_local_holds where hold_id = $1 and uid = $2 returning 1", [id, user.uid]);
         if (done.length) await sql.query(`insert into premium.reward_credits (uid, local_done, updated_at) values ($1, 1, $2)
@@ -291,10 +299,10 @@ export class RewardsService {
     await this.deps.sql.transaction(async sql => {
       await lockAccount(sql, user.uid);
       if (id.startsWith("link:")) {
-        const gone = await sql.query("delete from premium.reward_links where uid = $1 and link_key = $2 and state = 'held' returning 1", [user.uid, linkKey(id.slice(5))]);
+        const gone = await sql.query("delete from premium.reward_links where uid = $1 and link_key = $2 and state = 'held' returning 1", [user.uid, linkKeyOf(id.slice(5))]);
         if (gone.length) await this.give(sql, user.uid, 0, 1);
       } else if (id.startsWith("audio:")) {
-        const [gone] = await sql.query<{ paid: boolean }>("delete from premium.reward_audio_chapters where uid = $1 and chapter_key = $2 and state = 'held' returning paid", [user.uid, audioChapterKey(id.slice(6))]);
+        const [gone] = await sql.query<{ paid: boolean }>("delete from premium.reward_audio_chapters where uid = $1 and chapter_key = $2 and state = 'held' returning paid", [user.uid, audioChapterKeyOf(id.slice(6))]);
         if (gone?.paid) await this.give(sql, user.uid, 0, 0, 0, 1);
       } else if (id.startsWith("local:")) {
         // The video watched for it stays: the next try is released without another one.

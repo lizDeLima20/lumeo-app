@@ -1,3 +1,4 @@
+import { comingSoon } from "../features/ComingSoon";
 import type { RouteName } from "../core/Router";
 import { AUTHENTICATED_NAVIGATION, type NavigationItem } from "../navigation/NavigationItem";
 import { BaseView } from "./BaseView";
@@ -52,6 +53,13 @@ export class HeaderView extends BaseView {
       share.addEventListener("click", () => void ShareLumeo.fromMenu()); return share;
     }
     const button = this.createElement("button", `nav-link${item.primary ? " nav-link--primary" : ""}`, this.i18n.t(item.labelKey));
-    button.type = "button"; button.addEventListener("click", () => item.route ? this.onNavigate(item.route) : this.onLogout()); return button;
+    button.type = "button";
+    // Not released yet (src/features/ComingSoon.ts): "Em breve", and it does not open.
+    if (comingSoon(item.route)) {
+      button.classList.add("nav-link--soon"); button.setAttribute("aria-disabled", "true");
+      button.append(this.createElement("span", "soon-badge", this.i18n.t("community.soon")));
+      return button;
+    }
+    button.addEventListener("click", () => item.route ? this.onNavigate(item.route) : this.onLogout()); return button;
   }
 }

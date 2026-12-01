@@ -5,6 +5,7 @@
 import { FirebaseTokenVerifier } from "../_shared/firebaseToken.ts";
 import { communityHandler, type FileCheck } from "../_shared/communityService.ts";
 import { env, postgresSql } from "../_shared/postgres.ts";
+import { webOrigins, withCors } from "../_shared/cors.ts";
 
 const sql = postgresSql(env("SUPABASE_DB_URL")), auth = new FirebaseTokenVerifier(env("FIREBASE_PROJECT_ID") || "lumeo-leitor");
 // "Ler" checks that a published work's file is still the approved one: only with the server's own
@@ -19,4 +20,5 @@ const checkFile: FileCheck | undefined = driveKey ? async (fileId, approved) => 
   if (meta.trashed) return "gone";
   return (approved.md5 && meta.md5Checksum !== approved.md5) || (approved.version && meta.version !== approved.version) ? "changed" : "same";
 } : undefined;
-Deno.serve(communityHandler({ sql, auth, checkFile }));
+// The Lumeo Web (lumeoreader.com and the original site) calls it from the browser: CORS for those sites only.
+Deno.serve(withCors(communityHandler({ sql, auth, checkFile }), webOrigins(env("LUMEO_WEB_ORIGINS"))));

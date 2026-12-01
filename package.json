@@ -17,6 +17,7 @@
     "test": "npm run test:storage",
     "test:layout": "node scripts/check-drive-layout.mjs",
     "test:i18n-layout": "node scripts/check-i18n-layout.mjs",
+    "test:home-layout": "node scripts/check-home-layout.mjs",
     "test:ads-layout": "node scripts/check-ads-layout.mjs",
     "test:audio-ui": "node scripts/check-local-audio-ui.mjs",
     "test:audio-hierarchy": "node scripts/check-audio-hierarchy.mjs",

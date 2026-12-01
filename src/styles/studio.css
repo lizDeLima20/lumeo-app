@@ -6,6 +6,11 @@
 .home-community__heading { display: grid; gap: .2rem; justify-items: center; padding: 0; border: 0; color: var(--color-text); background: transparent; text-align: center; }
 .home-community__title { font-family: Georgia, serif; font-size: clamp(1.05rem, 4.6vw, 1.25rem); line-height: 1.2; overflow-wrap: anywhere; }
 .home-community__actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; }
+/* "Em breve": Comunidade and Estúdio not released yet (src/features/ComingSoon.ts). */
+.soon-badge { display: inline-block; margin-inline-start: .45rem; padding: .1rem .5rem; border-radius: 999px; color: var(--color-primary-dark); background: var(--color-primary-soft); font-size: .72rem; font-weight: 800; line-height: 1.5; white-space: nowrap; vertical-align: middle; }
+.home-community--soon .home-community__heading { cursor: default; }
+.home-community--soon .home-community__actions .button:disabled { opacity: .55; cursor: not-allowed; }
+.drawer-link--soon, .nav-link--soon { opacity: .7; cursor: default; }
 .home-community__actions .button { min-width: 0; padding-inline: .6rem; font-size: .9rem; line-height: 1.2; overflow-wrap: anywhere; }
 
 /* The hub. */

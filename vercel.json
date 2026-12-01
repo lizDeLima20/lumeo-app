@@ -12,8 +12,15 @@
         { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=(), payment=()" },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; connect-src 'self' https://rasonfawfsvyfhjkinbp.supabase.co https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://accounts.google.com https://www.googleapis.com https://graph.microsoft.com https://login.microsoftonline.com https://api.dictionaryapi.dev https://api.mymemory.translated.net https://www.google.com; img-src 'self' https: blob: data:; worker-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client https://apis.google.com; frame-src https://*.firebaseapp.com https://login.microsoftonline.com https://login.live.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+          "value": "default-src 'self'; connect-src 'self' https://rasonfawfsvyfhjkinbp.supabase.co https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://accounts.google.com https://www.googleapis.com https://graph.microsoft.com https://login.microsoftonline.com https://api.dictionaryapi.dev https://api.mymemory.translated.net https://www.google.com; img-src 'self' https: blob: data:; worker-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client https://apis.google.com; frame-src https://*.firebaseapp.com 'self' https://login.microsoftonline.com https://login.live.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
         }
+      ]
+    },
+    {
+      "source": "/.well-known/assetlinks.json",
+      "headers": [
+        { "key": "Content-Type", "value": "application/json" },
+        { "key": "Cache-Control", "value": "public, max-age=3600" }
       ]
     },
     {
@@ -28,9 +35,16 @@
       "includeFiles": "node_modules/libarchive.js/dist/**"
     }
   },
+  "redirects": [
+    { "source": "/:path*", "has": [{ "type": "host", "value": "www.lumeoreader.com" }], "destination": "https://lumeoreader.com/:path*", "permanent": true }
+  ],
   "rewrites": [
     { "source": "/obra/:id", "destination": "/api/share?type=work&id=:id" },
     { "source": "/autor/:id", "destination": "/api/share?type=author&id=:id" },
+    { "source": "/__/auth/:path*", "destination": "https://lumeo-leitor.firebaseapp.com/__/auth/:path*" },
+    { "source": "/__/firebase/:path*", "destination": "https://lumeo-leitor.firebaseapp.com/__/firebase/:path*" },
+    { "source": "/sobre", "destination": "/home.html" },
+    { "source": "/sobre/", "destination": "/home.html" },
     { "source": "/excluir-conta", "destination": "/excluir-conta.html" },
     { "source": "/excluir-conta/", "destination": "/excluir-conta.html" },
     { "source": "/delete-account", "destination": "/delete-account.html" },

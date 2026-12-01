@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Protótipo drive.file (não é o Lumeo)</title>
+<style>body{font-family:system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem;line-height:1.5}label{display:block;margin:.6rem 0}input{width:100%;padding:.5rem;font:inherit}button{margin:.4rem .4rem 0 0;padding:.6rem 1rem;font:inherit}pre{white-space:pre-wrap;background:#f4f2fb;padding:1rem;border-radius:.5rem}</style></head>
+<body>
+<h1>Protótipo: drive.file com o Google Picker</h1>
+<p>Isolado, fora do app e do site. Mostra só contagens e códigos HTTP. Use uma conta de teste e um projeto do Google Cloud de teste (docs/GOOGLE_OAUTH_VERIFICATION.md).</p>
+<label>ID do cliente OAuth (web)<input id="client" autocomplete="off"></label>
+<label>Chave de API do navegador (Picker)<input id="key" autocomplete="off"></label>
+<label>Número do projeto (App ID do Picker)<input id="app" autocomplete="off"></label>
+<button id="connect" type="button">1. Conectar (só drive.file)</button><button id="pick" type="button">2. Escolher pastas ou arquivos no Google Picker</button>
+<pre id="out"></pre>
+<script type="module" src="./main.ts"></script>
+</body></html>

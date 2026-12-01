@@ -61,6 +61,7 @@ import { HomeView } from "../views/HomeView";
 import { LumeoStudio } from "../studio/LumeoStudio";
 import { StudioView } from "../views/studio/StudioView";
 import { StudioCloud } from "../studio/sync/StudioCloud";
+import { comingSoon } from "../features/ComingSoon";
 import { LumeoCommunity } from "../community/LumeoCommunity";
 import { HttpCommunityApi, NativeCommunityApi, UnavailableCommunityApi, type CommunityApi } from "../community/CommunityApi";
 import { LumeoServerHttp } from "../platform/LumeoServerHttp";
@@ -844,6 +845,8 @@ export class App {
   }
 
   private guardRoute(route: RouteName): RouteName {
+    // Comunidade and Estúdio are not released yet (src/features/ComingSoon.ts): their addresses open Início.
+    if (comingSoon(route)) route = "home";
     const remoteOnly: readonly RouteName[] = ["catalog-book", "catalog-admin", "collection", "collection-genre", "comic"];
     if (this.personal && remoteOnly.includes(route)) return "library";
     if (this.state.authStatus === "LOCAL_LIBRARY_READY") return route === "login" || route === "register" || route === "device-conflict" ? "library" : route;

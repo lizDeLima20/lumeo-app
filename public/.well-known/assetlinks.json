@@ -1,0 +1,16 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.lumeo.reader",
+      "sha256_cert_fingerprints": [
+        "04:FF:33:46:38:34:B9:C1:21:0A:C0:69:2E:17:D0:D9:20:A4:9A:5B:43:9B:88:0F:AD:14:39:94:71:CF:40:41",
+        "8B:F5:EE:26:1B:E0:85:F9:9C:78:56:6F:32:4B:DC:86:55:62:E6:25:45:AE:02:00:8B:C9:CF:E7:C6:CA:5C:01",
+        "C3:CA:94:DF:8A:18:01:BC:19:80:AB:84:D3:86:22:E8:25:B0:F6:A1:B9:8D:21:B9:8C:73:8B:20:D5:D3:4E:63"
+      ]
+    }
+  }
+]

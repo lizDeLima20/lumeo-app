@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only with -PlumeoDrivePickerProbe=true (a debug APK, never a bundle): the isolated drive.file and
+     document-picker prototype (docs/GOOGLE_OAUTH_VERIFICATION.md). Its own task and launcher entry,
+     never in Recents; the app's screens, library and sign-in are not touched. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name=".DrivePickerProbeActivity"
+            android:exported="true"
+            android:taskAffinity="com.lumeo.reader.drivepickerprobe"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:label="Lumeo · protótipo drive.file"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

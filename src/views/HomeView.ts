@@ -1,3 +1,4 @@
+import { comingSoon } from "../features/ComingSoon";
 import type { AppState } from "../core/AppState";
 import { BaseView } from "./BaseView";
 
@@ -34,10 +35,20 @@ export class HomeView extends BaseView {
     const card = this.createElement("section", "home-community"); card.setAttribute("aria-labelledby", "home-community-title");
     const heading = this.createElement("button", "home-community__heading"); heading.type = "button"; heading.id = "home-community-title";
     heading.append(this.createElement("span", "eyebrow", this.t("community.home.eyebrow")), this.createElement("strong", "home-community__title", this.t("community.home.title")));
-    heading.addEventListener("click", () => community.open());
     const buttons = this.createElement("div", "home-community__actions");
-    const explore = this.createElement("button", "button button--secondary", `✦ ${this.t("community.home.explore")}`); explore.type = "button"; explore.addEventListener("click", () => community.open());
-    const mine = this.createElement("button", "button button--secondary", `✎ ${this.t("community.home.mine")}`); mine.type = "button"; mine.addEventListener("click", () => community.mine());
-    buttons.append(explore, mine); card.append(heading, buttons); return card;
+    const explore = this.createElement("button", "button button--secondary", `✦ ${this.t("community.home.explore")}`); explore.type = "button";
+    const mine = this.createElement("button", "button button--secondary", `✎ ${this.t("community.home.mine")}`); mine.type = "button";
+    buttons.append(explore, mine); card.append(heading, buttons);
+    // Not released yet (src/features/ComingSoon.ts): shown with "Em breve", nothing opens.
+    if (comingSoon("community")) {
+      heading.append(this.createElement("span", "soon-badge", this.t("community.soon")));
+      [heading, explore, mine].forEach(button => { button.disabled = true; button.setAttribute("aria-disabled", "true"); });
+      card.classList.add("home-community--soon");
+      return card;
+    }
+    heading.addEventListener("click", () => community.open());
+    explore.addEventListener("click", () => community.open());
+    mine.addEventListener("click", () => community.mine());
+    return card;
   }
 }
