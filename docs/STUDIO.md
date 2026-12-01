@@ -2,7 +2,7 @@
 
 > **Atualização (Lumeo Web, etapa 4):** as HQs e as capas agora são editadas no **editor visual** (Konva, página por página), e o PDF de livro sai com **texto selecionável** (pdf-lib). Detalhes em [LUMEO_WEB.md](LUMEO_WEB.md#etapa-4-estúdio-visual-konva-e-pdf-lib). O que segue descreve a base sobre a qual ele foi construído.
 
-O Estúdio é a área de **criação** do Lumeo. Nele o autor escreve livros e monta HQs no próprio celular: importa imagens, monta páginas, faz a capa e exporta em **PDF, EPUB ou CBZ**. Depois pode publicar a obra na [Comunidade Lumeo](COMMUNITY.md).
+O Estúdio é a área de **criação** do Lumeo. Nele o autor escreve livros e monta HQs no computador ou no celular: importa imagens, monta páginas, faz a capa e exporta em **PDF, EPUB ou CBZ**. Depois pode publicar a obra na [Comunidade Lumeo](COMMUNITY.md).
 
 > **Sem IA paga.** A integração com ChatGPT/Claude foi removida. O Estúdio não chama nenhuma API de IA e não guarda nenhuma chave. O teste `tests/Studio.test.ts` falha se uma chamada desse tipo voltar ao código.
 
@@ -113,6 +113,30 @@ android/.../LumeoStudioFilesPlugin.java   Grava o arquivo em cache/studio-export
   - nomes de arquivo, isolamento por conta e os 4 idiomas.
 - **`android/.../LumeoCommunityPluginTest.java`**: o plugin de arquivos só aceita PDF, EPUB e CBZ com nomes seguros.
 - **`npm run test:i18n-layout`**: telas `studio`, `studioBook` e `studioComic` nos 4 idiomas, nos temas claro e escuro, em celular, celular pequeno e tablet.
+
+## No computador (Lumeo Web)
+
+O editor visual foi pensado primeiro para o computador, sem perder o celular e o tablet (mesmas funções, uma coluna).
+
+| Recurso | Como usar |
+|---|---|
+| Zoom | Botões − / % / +, **Ctrl + roda do mouse** (ou pinça no trackpad), Ctrl + / Ctrl − / Ctrl 0 |
+| Encaixe e guias | Ao arrastar, as bordas e o centro encaixam na página e nos outros elementos, com linhas-guia. **Alt** solta o encaixe. Girar com Shift encaixa de 45 em 45° |
+| Posição na página | No painel do elemento: encostar à esquerda, centro, direita, topo, meio, embaixo |
+| Modelos de página | "Adicionar quadros…": 1 quadro, 2 e 3 faixas, grade 2×2, destaque + 2 |
+| Balões | A bolinha na ponta da cauda é arrastada até quem fala (um passo de desfazer) |
+| Camadas | Lista com **mostrar/ocultar** (oculta não é desenhada nem exportada), travar, ordem |
+| Copiar e colar | Ctrl+C, Ctrl+X, Ctrl+V, também entre páginas e projetos; Ctrl+D duplica |
+| Imagens do computador | **Arrastar arquivos** para a página (sobre um quadro vazio, preenche o quadro) ou **colar** uma imagem copiada (Ctrl+V) |
+| Páginas | Miniaturas **arrastáveis** para reordenar; nova, duplicar, mover, apagar, importar várias |
+| Texto | Enter ou duplo clique escreve no lugar, na fonte do elemento |
+| Salvar | Automático 0,7 s depois de cada mudança; **Ctrl+S** salva na hora |
+
+**Fontes embutidas (SIL OFL, sem rede):** Literata (livro), Comic Neue (quadrinhos), Bangers (título de impacto) e Courier Prime (máquina de escrever), pelo `@fontsource` com versões fixas. Só o subconjunto latino (português e espanhol). Cada arquivo de fonte é baixado na primeira vez que um texto o usa e fica guardado pelo service worker. A exportação espera as fontes da página antes de desenhar.
+
+**Livro com páginas ilustradas:** o editor de livros tem dois modos, **Texto** (capítulos, como antes) e **Páginas ilustradas** (o mesmo editor visual das HQs: ilustrações, folha de rosto, dedicatória ou um livro infantil inteiro). Na exportação: PDF com capa, páginas ilustradas e depois os capítulos em texto selecionável; EPUB com as ilustrações antes dos capítulos (o texto continua ajustável).
+
+**Carregamento sob demanda:** os editores (`StudioEditors`) só carregam ao abrir um projeto; Konva e pdf-lib depois ainda. As telas da Comunidade também (`CommunityScreens`).
 
 ## Projetos privados no Google Drive
 

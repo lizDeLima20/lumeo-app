@@ -14,13 +14,19 @@ export const BOOK_PDF = { width: 419.53, height: 595.28, margin: 52, bottom: 64,
  * (accents, ç, ñ, ¿¡, quotes, dashes). A character they lack becomes "?" instead of failing.
  */
 export class BookPdfWriter {
-  public async write(chapters: readonly BookChapterText[], cover: { jpeg: Uint8Array } | null, info: BookPdfInfo): Promise<Uint8Array> {
+  /** `illustrations`: full pages (JPEG) after the cover, before the chapters, shown whole on the page. */
+  public async write(chapters: readonly BookChapterText[], cover: { jpeg: Uint8Array } | null, info: BookPdfInfo, illustrations: readonly { jpeg: Uint8Array }[] = []): Promise<Uint8Array> {
     const pdf = await PDFDocument.create();
     pdf.setTitle(info.title); pdf.setAuthor(info.author); pdf.setLanguage(info.language); pdf.setCreator("Lumeo"); pdf.setProducer("Lumeo Studio");
     const body = await pdf.embedFont(StandardFonts.TimesRoman), heading = await pdf.embedFont(StandardFonts.TimesRomanBold);
     if (cover) {
       const image = await pdf.embedJpg(cover.jpeg), page = pdf.addPage([BOOK_PDF.width, BOOK_PDF.height]);
       const scale = Math.max(BOOK_PDF.width / image.width, BOOK_PDF.height / image.height), w = image.width * scale, h = image.height * scale;
+      page.drawImage(image, { x: (BOOK_PDF.width - w) / 2, y: (BOOK_PDF.height - h) / 2, width: w, height: h });
+    }
+    for (const illustration of illustrations) {
+      const image = await pdf.embedJpg(illustration.jpeg), page = pdf.addPage([BOOK_PDF.width, BOOK_PDF.height]);
+      const scale = Math.min(BOOK_PDF.width / image.width, BOOK_PDF.height / image.height), w = image.width * scale, h = image.height * scale;
       page.drawImage(image, { x: (BOOK_PDF.width - w) / 2, y: (BOOK_PDF.height - h) / 2, width: w, height: h });
     }
     const width = BOOK_PDF.width - BOOK_PDF.margin * 2, line = BOOK_PDF.body * BOOK_PDF.leading, headLine = BOOK_PDF.heading * 1.25;

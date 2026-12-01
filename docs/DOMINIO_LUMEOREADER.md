@@ -19,7 +19,7 @@ Os dois domínios apontam para o **mesmo projeto Vercel** (`lumeo-livros`).
 | Peça | Arquivo | O que faz |
 |---|---|---|
 | Página inicial | `public/home.html`, `public/home.js` | Identidade visual, descrição, 6 funcionalidades, privacidade e Google Drive, Premium, suporte e links. 4 idiomas, sem script embutido (compatível com a CSP). Escolhe o idioma do visitante. Se aberta como app instalado, vai direto para `/library` |
-| Raiz do domínio novo | `middleware.ts` | Em `lumeoreader.com/` (e `www`) serve a página inicial. Qualquer outro domínio segue como antes. Também em `/sobre` (`vercel.json`) |
+| Raiz do domínio novo | `middleware.ts` | Em `lumeoreader.com/` (e `www`) serve a página inicial; com `LUMEO_ROOT=app`, o app (ver "Transição"). Qualquer outro domínio segue como antes. Também em `/sobre` (`vercel.json`) |
 | www → domínio principal | `vercel.json` (`redirects`) | Só para o host `www.lumeoreader.com` |
 | Login do Firebase no domínio próprio | `vercel.json` (`/__/auth/*` e `/__/firebase/*` → `lumeo-leitor.firebaseapp.com`) | Permite `VITE_FIREBASE_AUTH_DOMAIN=lumeoreader.com`, recomendado pelo Google para navegadores que bloqueiam armazenamento de terceiros. A CSP passou a `frame-ancestors 'self'` (outros sites continuam sem poder emoldurar o Lumeo) e `frame-src` aceita `'self'` |
 | CORS das funções | `supabase/functions/_shared/cors.ts` em `community`, `library` e `premium` | Só lumeoreader.com, www e lumeo-livros.vercel.app (ou a lista do segredo `LUMEO_WEB_ORIGINS`). **Requisições sem Origin (o Android) passam como antes.** `account`, `rewards` e `account-admin` não mudam |
@@ -54,6 +54,39 @@ Os dois domínios apontam para o **mesmo projeto Vercel** (`lumeo-livros`).
    - a raiz de lumeo-livros.vercel.app mostra o app;
    - continuam respondendo `/privacy`, `/excluir-conta`, `/app-ads.txt`, `/api/ready` e `/.well-known/assetlinks.json`.
 9. **Play Console:** depois de publicado, o site do desenvolvedor pode passar a `https://lumeoreader.com`. Só faça isso quando `https://lumeoreader.com/app-ads.txt` responder igual ao atual (ele já responde, porque é o mesmo projeto), para o AdMob não perder a verificação.
+
+## Transição: lumeoreader.com como o próprio Lumeo Web
+
+**Objetivo:** `https://lumeoreader.com/` passa a abrir o aplicativo Lumeo Web. A página institucional fica em `https://lumeoreader.com/sobre`, com o mesmo conteúdo, pública e sem login.
+
+**Hoje nada muda:** a raiz de lumeoreader.com continua sendo a página institucional, que é a cadastrada na verificação OAuth em andamento. O código já está pronto para a troca, que é uma variável de ambiente:
+
+| `LUMEO_ROOT` (Vercel, Production) | `lumeoreader.com/` | `/sobre` | `lumeo-livros.vercel.app/` |
+|---|---|---|---|
+| ausente (hoje) | página institucional | página institucional | app (igual) |
+| `LUMEO_ROOT=app` | **app Lumeo Web** | página institucional | app (igual) |
+
+`/privacy`, `/excluir-conta`, `/delete-account`, `/app-ads.txt`, `/api/*`, `/obra/*`, `/autor/*` e o domínio antigo **não dependem da variável**.
+
+### Regras do Google que definem a ordem ([Página inicial do app](https://support.google.com/cloud/answer/13807376), [Mudanças em app aprovado](https://support.google.com/cloud/answer/13464018), [Marca do app](https://support.google.com/cloud/answer/15549049))
+- **Trocar o link da página inicial** na tela de consentimento exige **nova verificação da marca** (normalmente 2 a 3 dias úteis).
+- **Durante uma verificação em andamento, a marca não pode ser alterada**: seria preciso cancelar a verificação. Por isso **nada muda até a aprovação**.
+- A mudança fica como **rascunho** e só aparece aos usuários depois de verificada e publicada ("Publish branding"), em até 7 dias. Os usuários atuais não veem a tela de app não verificado nem o limite de 100 usuários por causa disso.
+- A página inicial precisa estar no domínio verificado, ser **estática**, **não redirecionar** e **não ser só uma tela de login**, com link para a mesma Política de Privacidade da tela de consentimento. `/sobre` atende: é uma reescrita (não redireciona) para `home.html`.
+
+### Passo a passo (cada passo com a sua autorização)
+1. **Esperar a aprovação** da verificação atual (marca e escopos). Não editar a marca antes.
+2. **Google Cloud > Branding**: trocar "Página inicial do aplicativo" para `https://lumeoreader.com/sobre`. Manter a política em `https://lumeoreader.com/privacy`. Enviar para verificação e, quando aprovado, **Publish branding** (até 7 dias).
+3. **Antes de virar a raiz**, deixar o Lumeo Web pronto no domínio (seção "Pendências para a publicação definitiva" em [LUMEO_WEB.md](LUMEO_WEB.md)): app web no Firebase, domínios autorizados, origens do cliente OAuth web, variáveis `VITE_FIREBASE_*` e o repositório de produção com o código do Lumeo Web.
+4. **Vercel > Environment Variables (Production)**: `LUMEO_ROOT=app` e nova implantação.
+5. **Conferir**:
+   - `lumeoreader.com/` abre o app;
+   - `lumeoreader.com/sobre` mostra a página institucional sem login;
+   - `/privacy`, `/excluir-conta`, `/app-ads.txt`, `/api/ready` e `/.well-known/assetlinks.json` respondem igual;
+   - `lumeo-livros.vercel.app/` continua igual (o Android usa esse domínio).
+6. **Desfazer**: apagar `LUMEO_ROOT` e implantar de novo (ou promover a implantação anterior). A raiz volta a ser a página institucional na hora.
+
+**Por que não virar a raiz já:** com `LUMEO_ROOT=app` antes da troca do link na tela de consentimento, a página inicial cadastrada passaria a ser um aplicativo com tela de entrada, o que contraria a regra "não ser só uma tela de login" e pode reprovar a verificação.
 
 ## 3. AdSense (depois da aprovação do domínio)
 

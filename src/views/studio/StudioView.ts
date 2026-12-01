@@ -5,8 +5,6 @@ import type { LumeoStudio } from "../../studio/LumeoStudio";
 import { StudioCloud, type StudioCloudError } from "../../studio/sync/StudioCloud";
 import type { TranslationKey } from "../../i18n/I18nManager";
 import { BaseView } from "../BaseView";
-import { BookEditor } from "./BookEditor";
-import { ComicEditor } from "./ComicEditor";
 import { button, el, shortDate, tr } from "./StudioDom";
 
 export interface StudioNavigation {
@@ -20,7 +18,8 @@ export interface StudioNavigation {
  * person's projects. With ?project=<id>: that project's editor.
  */
 export class StudioView extends BaseView {
-  private editor: BookEditor | ComicEditor | null = null;
+  /** The open project's editor (BookEditor or ComicEditor, loaded on demand from StudioEditors). */
+  private editor: { render(): HTMLElement; close(): Promise<void> } | null = null;
   private disposed = false;
 
   /** `cloud`: "Projetos privados" in the author's Drive, where the Drive is available (null: no sync box). */
@@ -44,11 +43,12 @@ export class StudioView extends BaseView {
   }
 
   private async openEditor(root: HTMLElement, id: string): Promise<void> {
+    root.replaceChildren(el("p", "studio-panel__note", tr("studio.visual.loading")));
     await this.studio.idle();
-    const project = await this.studio.projects.get(id);
+    const [project, editors] = await Promise.all([this.studio.projects.get(id), import("./StudioEditors")]);
     if (this.disposed) return;
-    if (project instanceof BookProject) this.editor = new BookEditor(project, this.studio, () => this.navigation.open());
-    else if (project instanceof ComicProject) this.editor = new ComicEditor(project, this.studio, () => this.navigation.open());
+    if (project instanceof BookProject) this.editor = new editors.BookEditor(project, this.studio, () => this.navigation.open());
+    else if (project instanceof ComicProject) this.editor = new editors.ComicEditor(project, this.studio, () => this.navigation.open());
     if (!this.editor) {
       root.replaceChildren(button("link-button studio-view__back", tr("studio.project.back"), () => this.navigation.open()), el("p", "studio-view__empty", tr("studio.project.notFound")));
       return;

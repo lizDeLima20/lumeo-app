@@ -1,18 +1,23 @@
 import type { StudioImageRepository } from "../media/StudioImageStore";
 import { fitRect, wrapText } from "../render/PageGeometry";
 import type { RenderedImage } from "../render/StudioRenderer";
+import { ensureFonts } from "./StudioFonts";
 import { PAGE_HEIGHT, PAGE_WIDTH, type BalloonEl, type FontFamily, type TextStyle, type VisualDocument, type VisualElement, type VisualPage } from "./VisualDocument";
 
-/** The fonts of the editor and the exports: Literata ships with the app; the others fall back to system faces. */
+/** The fonts of the editor and the exports. Literata, Comic Neue, Bangers and Courier Prime ship with
+ *  the app (SIL OFL, declared in main.ts), so they draw the same offline and on every device. */
 export const FONT_STACKS: Readonly<Record<FontFamily, string>> = {
   serif: "'Literata Variable', Literata, Georgia, 'Times New Roman', serif",
   sans: "'Noto Sans', 'Segoe UI', Roboto, Arial, sans-serif",
-  comic: "'Comic Neue', 'Comic Sans MS', 'Chalkboard SE', 'Bangers', cursive, sans-serif",
-  mono: "'Noto Sans Mono', 'Courier New', monospace",
+  comic: "'Comic Neue', 'Comic Sans MS', 'Chalkboard SE', cursive, sans-serif",
+  display: "Bangers, Impact, 'Arial Black', sans-serif",
+  mono: "'Courier Prime', 'Courier New', monospace",
 };
 
 export function fontOf(style: TextStyle, size = style.size): string {
-  return `${style.italic ? "italic " : ""}${style.bold ? "700" : "400"} ${size}px ${FONT_STACKS[style.font]}`;
+  // Bangers has a single weight: asking for 700 would make the browser fake a heavier one.
+  const weight = style.bold && style.font !== "display" ? "700" : "400";
+  return `${style.italic ? "italic " : ""}${weight} ${size}px ${FONT_STACKS[style.font] ?? FONT_STACKS.serif}`;
 }
 
 /** Images ready to draw, by id (decoded once per render). */
@@ -24,6 +29,7 @@ export type ImageLookup = (id: string) => CanvasImageSource & { width: number; h
  * call it on a full-size canvas.
  */
 export function drawElement(ctx: CanvasRenderingContext2D, element: VisualElement, images: ImageLookup): void {
+  if (element.hidden) return;
   ctx.save();
   ctx.globalAlpha = element.opacity ?? 1;
   ctx.translate(element.x + element.w / 2, element.y + element.h / 2);
@@ -121,6 +127,7 @@ export class SceneRenderer {
     canvas.width = Math.round(PAGE_WIDTH * SceneRenderer.SCALE); canvas.height = Math.round(PAGE_HEIGHT * SceneRenderer.SCALE);
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("CANVAS_UNAVAILABLE");
+    await ensureFonts(page.elements);
     const bitmaps = await this.decode(page);
     try {
       ctx.scale(SceneRenderer.SCALE, SceneRenderer.SCALE);

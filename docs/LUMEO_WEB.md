@@ -277,3 +277,37 @@ Conforme [COMMUNITY_MODERATION.md](COMMUNITY_MODERATION.md). Sem APIs pagas de I
 
 ### Pendências
 - Nenhuma nova que dependa de servidor: a sincronização de projetos roda só entre o aparelho e o Drive do autor. No Android ela usa a autorização do Drive que já existe; no site depende do cliente OAuth web (pendência da Etapa 3).
+
+---
+
+## Etapa 8: Estúdio no computador, pastas públicas, prévia na Vercel e transição do domínio
+
+Commit de segurança antes desta etapa: `19cba19c2a9a57a8feaae62f6dbc7edd5179c453` (sem a Meta). A integração da Meta ficou separada no ramo local `meta-app-events`, fora do Lumeo Web.
+
+### O que foi feito
+
+| Peça | Arquivos | O que faz |
+|---|---|---|
+| Editor visual no computador | `VisualEditorView.ts`, `VisualEditorModel.ts`, `Snapping.ts` | Zoom, encaixe com guias, posição na página, modelos de página, cauda do balão arrastável, camadas ocultas, copiar/recortar/colar, imagens arrastadas ou coladas, páginas reordenadas arrastando, Ctrl+S. Detalhes em [STUDIO.md](STUDIO.md#no-computador-lumeo-web) |
+| Fontes embutidas | `src/main.ts`, `StudioFonts.ts`, `SceneRenderer.ts` | Comic Neue, Bangers e Courier Prime (OFL, versões fixas, 0 vulnerabilidades), além da Literata. Baixadas sob demanda, iguais na tela e na exportação |
+| Livro com páginas ilustradas | `BookEditor.ts`, `StudioExportService.ts`, `BookPdfWriter.ts`, `ArchiveWriters.ts` | Modos Texto e Páginas ilustradas; PDF e EPUB com as páginas antes dos capítulos |
+| Pastas públicas de publicação | `AuthorDriveWorkspace.ts` | Ver [COMMUNITY.md](COMMUNITY.md#google-drive-pastas-públicas-de-publicação). Meus Livros e Minhas HQs públicas desde a criação; raiz e Projetos privados nunca |
+| Carregamento sob demanda | `StudioEditors.ts`, `CommunityScreens.ts`, `LazyView.ts` | O pacote principal ficou 53 KB menor que no commit de segurança: o aumento sobre a versão antes do Lumeo Web caiu de 73 KB para 32 KB (+10 KB comprimido) |
+| Prévia de teste | `src/features/ComingSoon.ts`, `PreviewCommunityStore.ts` | Com `VITE_LUMEO_PREVIEW_FEATURES=1` no build (só na prévia), o Estúdio e a Comunidade abrem. Sem servidor da Comunidade, a prévia usa uma **Comunidade de demonstração guardada no navegador**, com aviso na tela. **Produção e Android continuam "Em breve"** (o Android nunca, nem com a variável) |
+| Transição do domínio | `middleware.ts`, [DOMINIO_LUMEOREADER.md](DOMINIO_LUMEOREADER.md#transição-lumeoreadercom-como-o-próprio-lumeo-web) | `LUMEO_ROOT=app` faz `lumeoreader.com/` abrir o app; `/sobre` continua a página institucional. **Não ativado**, por causa da verificação OAuth em andamento |
+
+### Testes
+- `tests/StudioDesktop.test.ts` (13 testes): encaixe e guias; posição na página; modelos; cauda do balão; camada oculta (não desenhada nem exportada); copiar e colar entre páginas; reordenar páginas com desfazer; fontes embutidas e licenças; livro ilustrado em PDF e EPUB; editores sob demanda; atalhos; textos nos 4 idiomas; o que a prévia abre (nunca produção nem Android); Comunidade de demonstração guardada no navegador, sempre com moderação.
+- `tests/DriveWorkspace.test.ts`: pastas de publicação públicas uma vez só, raiz e Projetos privados nunca, estrutura criada ao conectar a conta.
+- `tests/LumeoReaderDomain.test.ts`: a raiz continua a página da verificação até `LUMEO_ROOT=app`; `/sobre` em qualquer domínio.
+- Layout em Chrome real com as telas novas (`studioBookPages`, `studioComicSelected`) nos 4 idiomas, 2 temas, celular, tablet e computador.
+
+### Pendências para a publicação definitiva em lumeoreader.com (cada uma com sua autorização)
+1. **Unificar o código de produção.** A Vercel publica o repositório `projeto-lumeo`, que tem Kindle, OPDS e o worker que o `lumeo-app` não tem. O `lumeo-app` tem o app atual (Estúdio, Comunidade, sincronização, Android). Antes de publicar o Lumeo Web é preciso trazer Kindle/OPDS para o `lumeo-app` (ou o contrário) e testar tudo junto.
+2. **Firebase**: criar o app web no projeto `lumeo-leitor`; em Authentication > Authorized domains, incluir `lumeoreader.com` e `www.lumeoreader.com`; configurar `VITE_LUMEO_WEB_ACCOUNT=firebase` e `VITE_FIREBASE_*` na Vercel.
+3. **Cliente OAuth web** (Google Cloud): origens `https://lumeoreader.com` e `https://www.lumeoreader.com`; escopo `drive.file` na tela de consentimento (não sensível).
+4. **Supabase**: migrações da Comunidade, da sincronização da biblioteca e da moderação; publicar `community`, `library`, `premium` (com o CORS do domínio novo) e `account` (exclusão); cadastrar moderadores; `DRIVE_PUBLIC_API_KEY`; implantar o worker de moderação.
+5. **Política de Privacidade e Data safety**: perfis públicos, comentários, links de obras e as pastas públicas no Drive do autor. **Termos de uso da Comunidade** e canal de direitos autorais.
+6. **Liberar as rotas no site**: tirar o "Em breve" do build de produção web quando o servidor da Comunidade estiver no ar (o Android continua "Em breve" até um novo AAB com os plugins).
+7. **Exclusão de conta pelo site** (caminho HTTP com nova confirmação do Google).
+8. **Verificação OAuth aprovada** e, depois, a transição da raiz (`LUMEO_ROOT=app`), conforme [DOMINIO_LUMEOREADER.md](DOMINIO_LUMEOREADER.md#transição-lumeoreadercom-como-o-próprio-lumeo-web).

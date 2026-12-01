@@ -68,7 +68,10 @@ describe("Estúdio: projetos privados no Drive do autor", () => {
     assert.match(folder.name, /^A travessia \[[0-9a-f]{8}\]\.lumeo$/);
     assert.equal(role(drive, "projectData").length, 1);
     assert.equal(role(drive, "projectImage").length, 1);
-    assert.ok([...drive.files.values()].every(file => !file.shared), "nada de projeto privado é compartilhado");
+    // Only the publication folders (Meus Livros, Minhas HQs) are public; nothing under "Projetos privados" or the root.
+    const publicFolders = new Set(["publicBooks", "publicComics"]);
+    assert.ok([...drive.files.values()].every(file => !file.shared || publicFolders.has(file.appProperties.lumeoRole ?? "")), "nada de projeto privado é compartilhado");
+    assert.equal(drive.files.get(folder.parents[0]!)!.shared, false);
 
     assert.deepEqual(await phone.run(), { pushed: 0, pulled: 1, copies: 0, trashed: 0, detached: 0, failed: 0 });
     const there = await phone.projects.get(project.id);

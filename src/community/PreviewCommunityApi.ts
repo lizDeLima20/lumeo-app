@@ -19,10 +19,33 @@ export class PreviewCommunityApi implements CommunityApi {
   private readonly blocked = new Set<string>();
   private readonly reports: ModerationReport[] = [];
   private sequence = 0;
+  /** A demonstration, not Lumeo's server: the screens say so. */
+  public readonly demo = true;
 
   public constructor(private readonly uid = "preview-user", seed: { authors?: AuthorProfile[]; works?: Partial<CommunityWork>[] } = {}) {
     seed.authors?.forEach(author => this.authors.set(author.uid, author));
     seed.works?.forEach(work => { const full = this.complete(work); this.works.set(full.id, full); });
+  }
+
+  /** Everything it holds, to be kept between visits (a Vercel test preview keeps it in the browser). */
+  public snapshot(): string {
+    return JSON.stringify({ v: 1, authors: [...this.authors], works: [...this.works], comments: this.commentList, likes: [...this.likes], follows: [...this.follows],
+      blocked: [...this.blocked], reports: this.reports, sequence: this.sequence });
+  }
+
+  /** What `snapshot` kept, back in place; anything unreadable is ignored (the preview starts empty). */
+  public restore(raw: string): void {
+    try {
+      const value = JSON.parse(raw) as { v?: number; authors?: [string, AuthorProfile][]; works?: [string, CommunityWork][]; comments?: CommunityComment[]; likes?: string[];
+        follows?: string[]; blocked?: string[]; reports?: ModerationReport[]; sequence?: number };
+      if (value?.v !== 1) return;
+      value.authors?.forEach(([key, author]) => this.authors.set(key, author));
+      value.works?.forEach(([key, work]) => this.works.set(key, work));
+      this.commentList.push(...(value.comments ?? []));
+      value.likes?.forEach(item => this.likes.add(item)); value.follows?.forEach(item => this.follows.add(item)); value.blocked?.forEach(item => this.blocked.add(item));
+      this.reports.push(...(value.reports ?? []));
+      this.sequence = Math.max(this.sequence, Number(value.sequence) || 0);
+    } catch { /* a broken copy: start empty */ }
   }
 
   private id(): string { this.sequence++; return `00000000-0000-4000-8000-${String(this.sequence).padStart(12, "0")}`; }

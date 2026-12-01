@@ -57,7 +57,8 @@ export class CommunityView extends BaseView {
       if (me.moderator) shortcuts.append(button("button button--secondary", tr("community.moderation"), () => this.navigation.moderation()));
     }).catch(() => undefined);
     paintTabs(); void load(false);
-    root.append(head, shortcuts, tabs, genres, status, grid, more);
+    const demo = this.community.demo ? [this.createElement("p", "community-preview-note", tr("community.preview.note"))] : [];
+    root.append(head, ...demo, shortcuts, tabs, genres, status, grid, more);
     return root;
   }
 }

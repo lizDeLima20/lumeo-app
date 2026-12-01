@@ -29,6 +29,8 @@ export abstract class StudioEditor<P extends StudioProject> {
   private visualTimer: number | null = null;
   private visualSaving: Promise<void> = Promise.resolve();
   private visualEdited = false;
+  /** Ctrl+S in the editor: what is pending is saved now. */
+  private readonly saveNow = (): void => void this.flush();
 
   protected constructor(protected readonly project: P, protected readonly studio: LumeoStudio, private readonly onBack: () => void) {}
 
@@ -45,6 +47,7 @@ export abstract class StudioEditor<P extends StudioProject> {
     const author = el("input", "input"); author.value = this.project.authorName; author.maxLength = 80; author.placeholder = tr("studio.project.authorPlaceholder");
     author.addEventListener("input", () => { const before = this.project.authorName; this.project.setAuthorName(author.value); this.syncCoverText("author", before, this.project.authorName); this.changed(); this.coverChanged(); });
     this.paintBody();
+    window.addEventListener("lumeo:studio-save", this.saveNow);
     root.append(bar, labelled(tr("studio.project.titleLabel"), title, "studio-field studio-editor__title-field"), labelled(tr("studio.project.authorLabel"), author),
       this.body, this.coverPanel(), this.exportPanel());
     return root;
@@ -60,6 +63,7 @@ export abstract class StudioEditor<P extends StudioProject> {
   /** Leaving the editor: what is pending is saved now; a project left blank, unnamed and never
    *  edited in the visual editor is not kept. */
   public async close(): Promise<void> {
+    window.removeEventListener("lumeo:studio-save", this.saveNow);
     if (this.timer !== null) { window.clearTimeout(this.timer); this.timer = null; }
     if (this.coverTimer !== null) { window.clearTimeout(this.coverTimer); this.coverTimer = null; }
     this.closeVisual();
@@ -69,6 +73,13 @@ export abstract class StudioEditor<P extends StudioProject> {
     await this.visualSaving;
     if (this.untouched() && !this.visualEdited && !(await this.studio.visual.find(this.project.id).catch(() => null))) { await this.studio.delete(this.project.id); return; }
     await this.save();
+  }
+
+  /** Saves now whatever is waiting for the short delay (Ctrl+S). */
+  private async flush(): Promise<void> {
+    if (this.timer !== null) { window.clearTimeout(this.timer); this.timer = null; await this.save(); }
+    if (this.visualTimer !== null) { window.clearTimeout(this.visualTimer); this.visualTimer = null; await this.saveVisual(); }
+    await Promise.all([this.saving, this.visualSaving]);
   }
 
   /** The subclass's visual view, closed with the editor. */

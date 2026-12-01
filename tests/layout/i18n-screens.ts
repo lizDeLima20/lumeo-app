@@ -119,7 +119,7 @@ switch (screen) {
   case "rewardDownload": void new DialogRewardPrompts(() => undefined, () => undefined).offerVideo("download", { premium: false }); break;
   case "rewardLink": void new DialogRewardPrompts(() => undefined, () => undefined).offerVideo("link", { premium: false, linksLeft: 4, linkLimit: 6 }); break;
   case "home": new HomeView(library(), "Leitor Lumeo", () => undefined, () => undefined, () => undefined, { open: () => undefined, mine: () => undefined }).mount(app); break;
-  case "studio": case "studioBook": case "studioComic": case "studioCover":
+  case "studio": case "studioBook": case "studioComic": case "studioCover": case "studioBookPages": case "studioComicSelected":
   case "community": case "communityWork": case "communityAuthor": case "myWorks": case "moderation": case "publish": {
     // In memory: the simulated projects and Community never touch this browser's storage or any server.
     const memory = () => { const values = new Map<string, unknown>(); return { load: async <T>(key: string) => (values.get(key) as T | undefined) ?? null, save: async <T>(key: string, value: T) => { values.set(key, value); }, remove: async (key: string) => { values.delete(key); } }; };
@@ -139,12 +139,17 @@ switch (screen) {
     if (screen === "moderation") await api.report("work", first.id, "copyright", long);
     if (screen === "myWorks" || screen === "publish") await api.saveProfile({ penName: "Leitor Lumeo", bio: long, photoUrl: null, photoSource: "none" });
     const nav = { feed: () => undefined, work: () => undefined, author: () => undefined, myWorks: () => undefined, moderation: () => undefined, studio: () => undefined };
-    const id = screen === "studioBook" ? book.id : screen === "studioComic" ? comic.id : null;
+    const id = screen === "studioBook" || screen === "studioBookPages" ? book.id : screen === "studioComic" || screen === "studioComicSelected" ? comic.id : null;
     // The hub's "Projetos no Google Drive" box, with its longest messages (a long account, copies and failures).
     const account = "autor.com.um.nome.muito.comprido.de.conta@gmail.com";
     const cloud = { account: async () => account, sync: async () => ({ pushed: 12, pulled: 34, copies: 2, trashed: 0, detached: 0, failed: 3, account }) } as unknown as StudioCloud;
     if (screen.startsWith("studio")) new StudioView(studio, screen === "studioCover" ? book.id : id, { home: () => undefined, open: () => undefined }, screen === "studio" ? cloud : null).mount(app);
     if (screen === "studioCover") setTimeout(() => document.querySelector<HTMLButtonElement>(".studio-cover__edit")?.click(), 150);
+    // A book in "Páginas ilustradas", and a comic page with a text selected (inspector: position on the page)
+    // and a hidden layer: the computer tools of the visual editor.
+    const click = (selector: string, nth = 0): void => document.querySelectorAll<HTMLElement>(selector)[nth]?.click();
+    if (screen === "studioBookPages") { setTimeout(() => click(".studio-mode-switch__option", 1), 250); setTimeout(() => click(".visual-editor__tools .visual-editor__tool", 0), 900); }
+    if (screen === "studioComicSelected") { setTimeout(() => click(".visual-editor__eye", 1), 700); setTimeout(() => click(".visual-editor__tools .visual-editor__tool", 3), 900); }
     if (screen === "community") new CommunityView(community, nav).mount(app);
     if (screen === "communityWork") new CommunityWorkView(community, first.id, nav).mount(app);
     if (screen === "communityAuthor") new CommunityAuthorView(community, "author-1", nav).mount(app);
@@ -166,4 +171,4 @@ switch (screen) {
   case "rewardLimit": void new DialogRewardPrompts(() => undefined, () => undefined).limitReached({ premium: false, linkLimit: 6 }); break;
   case "readerSettings": { const panel = document.createElement("section"); panel.dataset.readerTheme = "paper"; panel.className = "reader"; panel.append(new (ReaderSettingsPanel as unknown as new (...args: unknown[]) => { render(): Node })(() => ({ theme: "paper", fontFamily: "literata", fontSize: 18, lineHeight: 1.5, margin: "normal", pageMode: "single" }), true, anything, anything, anything, anything, anything, () => undefined, () => undefined).render()); app.append(panel); break; }
 }
-setTimeout(() => { (window as unknown as { layoutReady: boolean }).layoutReady = true; }, 500);
+setTimeout(() => { (window as unknown as { layoutReady: boolean }).layoutReady = true; }, screen === "studioBookPages" || screen === "studioComicSelected" ? 1500 : 500);

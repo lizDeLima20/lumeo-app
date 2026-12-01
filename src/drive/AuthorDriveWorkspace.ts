@@ -5,6 +5,8 @@ export type FeedFolder = "feedRoot" | "publicBooks" | "publicComics" | "privateP
 export const FEED_FOLDER_NAMES: Readonly<Record<FeedFolder, string>> = {
   feedRoot: "Lumeo — Meu Feed", publicBooks: "Meus Livros", publicComics: "Minhas HQs", privateProjects: "Projetos privados",
 };
+/** The folders whose content is published: public ("anyone with the link: reader"). Never the root or the private projects. */
+export const PUBLIC_FOLDERS: ReadonlySet<FeedFolder> = new Set<FeedFolder>(["publicBooks", "publicComics"]);
 export interface FeedFolders { readonly feedRoot: string; readonly publicBooks: string; readonly publicComics: string; readonly privateProjects: string }
 
 export type DriveErrorCode = "DRIVE_DENIED" | "DRIVE_REAUTHORIZE" | "DRIVE_FULL" | "DRIVE_RATE_LIMITED" | "DRIVE_DOWNLOAD_LIMIT" | "DRIVE_ABUSIVE_FILE" | "DRIVE_NOT_FOUND" | "DRIVE_FAILED";
@@ -46,7 +48,10 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
  *   the plain "Lumeo" folder of the first version is adopted as the root instead of a second one.
  * - The same bytes (sha256 in appProperties) in the same folder are reused, never uploaded again.
  * - Republishing replaces the content of the same file: the id, the link and its sharing stay.
- * - Only `public` files are shared ("anyone with the link: reader"); folders and private projects never are.
+ * - "Meus Livros" and "Minhas HQs" are public folders ("anyone with the link: reader", to view and
+ *   download), shared once when created and found again; whatever is published there is public too.
+ *   "Lumeo — Meu Feed" and "Projetos privados" are never shared: sharing the root would open the
+ *   private projects inside it (Drive permissions pass down to what a folder holds).
  * - Space is checked before sending; 401 renews the token once; 429/5xx wait and try again.
  */
 export class AuthorDriveWorkspace {
@@ -110,9 +115,9 @@ export class AuthorDriveWorkspace {
 
   // ---- "Lumeo — Meu Feed". --------------------------------------------------------------------------
 
-  private async find(query: string): Promise<{ id: string; name: string; createdTime?: string }[]> {
-    const params = new URLSearchParams({ q: `${query} and trashed=false`, fields: "files(id,name,createdTime)", orderBy: "createdTime", spaces: "drive", pageSize: "10" });
-    return (await this.json<{ files?: { id: string; name: string; createdTime?: string }[] }>(`${API}/files?${params}`)).files ?? [];
+  private async find(query: string): Promise<{ id: string; name: string; createdTime?: string; appProperties?: Record<string, string> }[]> {
+    const params = new URLSearchParams({ q: `${query} and trashed=false`, fields: "files(id,name,createdTime,appProperties)", orderBy: "createdTime", spaces: "drive", pageSize: "10" });
+    return (await this.json<{ files?: { id: string; name: string; createdTime?: string; appProperties?: Record<string, string> }[] }>(`${API}/files?${params}`)).files ?? [];
   }
 
   private async createFolder(role: FeedFolder, parent: string | null): Promise<string> {
@@ -141,8 +146,16 @@ export class AuthorDriveWorkspace {
     }
     // Two devices creating it at the same moment: the oldest one is the root (the list is by createdTime).
     const feedRoot = roots[0]?.id ?? await this.createFolder("feedRoot", null);
-    const child = async (role: Exclude<FeedFolder, "feedRoot">): Promise<string> =>
-      (await this.find(`appProperties has { key='lumeoRole' and value='${role}' } and '${feedRoot}' in parents and mimeType='${FOLDER}'`))[0]?.id ?? this.createFolder(role, feedRoot);
+    const child = async (role: Exclude<FeedFolder, "feedRoot">): Promise<string> => {
+      const found = (await this.find(`appProperties has { key='lumeoRole' and value='${role}' } and '${feedRoot}' in parents and mimeType='${FOLDER}'`))[0];
+      const id = found?.id ?? await this.createFolder(role, feedRoot);
+      // The publication folders are public from the start (marked once done, so no device shares them again).
+      if (PUBLIC_FOLDERS.has(role) && found?.appProperties?.lumeoShared !== "1") {
+        await this.share(id);
+        await this.request(`${API}/files/${encodeURIComponent(id)}?fields=id`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ appProperties: { lumeoShared: "1" } }) });
+      }
+      return id;
+    };
     return { feedRoot, publicBooks: await child("publicBooks"), publicComics: await child("publicComics"), privateProjects: await child("privateProjects") };
   }
 
@@ -240,7 +253,7 @@ export class AuthorDriveWorkspace {
     return value.id;
   }
 
-  /** "Anyone with the link: reader" - only for files the author chose to make public. */
+  /** "Anyone with the link: reader" (view and download, not listed in search): the publication folders and what is published in them. */
   private async share(id: string): Promise<void> {
     await this.request(`${API}/files/${encodeURIComponent(id)}/permissions?fields=id`, { method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ role: "reader", type: "anyone", allowFileDiscovery: false }) });

@@ -22,6 +22,9 @@ export class LumeoCommunity {
   public constructor(public readonly api: CommunityApi, public readonly viewer: CommunityViewer,
     private readonly links: StorageAdapter = new StorageService("community"), public readonly drive: AuthorDrive | null = null) {}
 
+  /** The demonstration Community of a test preview (not Lumeo's server): the screens say so. */
+  public get demo(): boolean { return (this.api as { demo?: boolean }).demo === true; }
+
   /** The person's author profile and role (asked once, refreshed after a change). */
   public me(refresh = false): Promise<{ author: AuthorProfile | null; moderator: boolean }> {
     if (refresh || !this.profile) this.profile = this.api.me().catch(error => { this.profile = null; throw error; });

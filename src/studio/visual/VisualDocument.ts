@@ -1,5 +1,6 @@
 import type { ComicBalloonKind, ComicProject } from "../domain/ComicProject";
 import { studioId, type StudioCoverTheme, type StudioProject } from "../domain/StudioProject";
+import type { ComicLayoutId } from "../domain/ComicProject";
 import { COMIC_PAGE, panelRects } from "../render/PageGeometry";
 
 /**
@@ -12,8 +13,11 @@ export const PAGE_WIDTH = 1000;
 /** 2:3, like a printed comic or a paperback (COMIC_PAGE). */
 export const PAGE_HEIGHT = Math.round(PAGE_WIDTH * COMIC_PAGE.height / COMIC_PAGE.width);
 
-export interface Base { id: string; x: number; y: number; w: number; h: number; rotation: number; opacity: number; locked?: boolean; name?: string }
-export type FontFamily = "serif" | "sans" | "comic" | "mono";
+export interface Base { id: string; x: number; y: number; w: number; h: number; rotation: number; opacity: number; locked?: boolean; name?: string;
+  /** A hidden layer stays in the list but is neither drawn nor exported. */
+  hidden?: boolean }
+/** serif: Literata; comic: Comic Neue; display: Bangers; mono: Courier Prime (all SIL OFL, bundled, offline). */
+export type FontFamily = "serif" | "sans" | "comic" | "display" | "mono";
 export interface TextStyle { font: FontFamily; size: number; color: string; align: "left" | "center" | "right"; bold: boolean; italic: boolean; lineHeight: number }
 export interface TextEl extends Base { type: "text"; text: string; style: TextStyle }
 export interface ImageEl extends Base { type: "image"; imageId: string; fit: "cover" | "contain" }
@@ -105,6 +109,12 @@ function comicPages(comic: ComicProject): VisualPage[] {
     });
     return { id: studioId(), background: "#ffffff", elements };
   });
+}
+
+/** The frames of a page template (the comic layouts), in page units, ready to receive art. */
+export function templateFrames(layout: ComicLayoutId): FrameEl[] {
+  return panelRects(layout).map(rect => ({ id: studioId(), type: "frame" as const, imageId: null, fit: "cover" as const, x: Math.round(rect.x * scale), y: Math.round(rect.y * scale),
+    w: Math.round(rect.width * scale), h: Math.round(rect.height * scale), rotation: 0, opacity: 1, stroke: "#111111", strokeWidth: 5, fill: "#f4f2ee" }));
 }
 
 /** Every image a visual document uses: the image store keeps them, and erases them with the project. */

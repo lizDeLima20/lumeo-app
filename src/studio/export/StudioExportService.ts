@@ -51,9 +51,12 @@ export class StudioExportService {
     } else if (project instanceof BookProject) {
       const chapters = project.chapters.filter(chapter => chapter.title.trim() || chapter.body.trim())
         .map((chapter, index) => ({ title: chapter.title.trim() || this.labels.chapter(index), body: chapter.body }));
-      if (format === "epub") bytes = new EpubWriter().book(chapters, cover, info);
+      // Illustrated pages (laid out in the visual editor) come after the cover and before the chapters.
+      const illustrations = visual && this.visual ? await this.visual.scene.pages(visual, onProgress) : [];
+      if (format === "epub") bytes = new EpubWriter().book(chapters, cover, info, illustrations);
       // A real text PDF (selectable, searchable, light), the cover as its first page.
-      else bytes = await new (await import("./BookPdfWriter")).BookPdfWriter().write(chapters, { jpeg: cover.bytes }, { title: info.title, author: info.author, language: info.language });
+      else bytes = await new (await import("./BookPdfWriter")).BookPdfWriter().write(chapters, { jpeg: cover.bytes }, { title: info.title, author: info.author, language: info.language },
+        illustrations.map(page => ({ jpeg: page.bytes })));
     } else throw new Error("UNKNOWN_PROJECT");
     return { name: exportFileName(info.title, format), mimeType: EXPORT_MIME[format], bytes };
   }

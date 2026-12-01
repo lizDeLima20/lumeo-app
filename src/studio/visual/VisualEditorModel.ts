@@ -1,5 +1,7 @@
 import { studioId } from "../domain/StudioProject";
-import { blankPage, createElement, PAGE_HEIGHT, PAGE_WIDTH, type ElementType, type VisualDocument, type VisualElement, type VisualPage } from "./VisualDocument";
+import type { ComicLayoutId } from "../domain/ComicProject";
+import { placeOnPage, type PagePlacement } from "./Snapping";
+import { blankPage, createElement, PAGE_HEIGHT, PAGE_WIDTH, templateFrames, type ElementType, type VisualDocument, type VisualElement, type VisualPage } from "./VisualDocument";
 
 /** Which pages the editor works on: the cover only, or the cover and the comic pages. */
 export type EditorScope = "cover" | "pages";
@@ -70,8 +72,9 @@ export class VisualEditorModel {
 
   // ---- Elements. --------------------------------------------------------------------------------
 
-  public add(type: ElementType, imageId: string | null = null): VisualElement {
-    const element = createElement(type, { x: PAGE_WIDTH / 2, y: PAGE_HEIGHT / 2 }, imageId);
+  /** `at`: where its center goes (a drop point); the page's center by default. */
+  public add(type: ElementType, imageId: string | null = null, at: { x: number; y: number } = { x: PAGE_WIDTH / 2, y: PAGE_HEIGHT / 2 }): VisualElement {
+    const element = createElement(type, at, imageId);
     this.change(() => { this.page.elements.push(element); this.selection = element.id; });
     return element;
   }
@@ -113,6 +116,39 @@ export class VisualEditorModel {
     this.change(() => { const [item] = list.splice(index, 1); list.splice(target, 0, item!); });
   }
 
+  /** A copied element (Ctrl+C on this or another page) placed here with a new id, a little offset. */
+  public paste(source: VisualElement): VisualElement {
+    const copy = { ...JSON.parse(JSON.stringify(source)) as VisualElement, id: studioId(), locked: false };
+    if (this.page.elements.some(item => item.x === copy.x && item.y === copy.y)) { copy.x += 30; copy.y += 30; }
+    this.change(() => { this.page.elements.push(copy); this.selection = copy.id; });
+    return copy;
+  }
+
+  /** Against the page's edges or center. */
+  public place(id: string | null, placement: PagePlacement): void {
+    const element = this.page.elements.find(item => item.id === id);
+    if (element) this.update(element.id, placeOnPage(element, { width: PAGE_WIDTH, height: PAGE_HEIGHT }, placement));
+  }
+
+  /** A balloon's tail tip, in fractions of its box (outside the box is allowed: it points at the speaker). */
+  public setTail(id: string, tail: { x: number; y: number }): void {
+    const clamp = (value: number): number => Math.round(Math.max(-2, Math.min(3, value)) * 1000) / 1000;
+    this.update(id, { tail: { x: clamp(tail.x), y: clamp(tail.y) } } as Partial<VisualElement>);
+  }
+
+  /** Shown or hidden: a hidden layer is not drawn nor exported, and cannot be selected on the page. */
+  public toggleHidden(id: string): void {
+    const element = this.page.elements.find(item => item.id === id);
+    if (!element) return;
+    this.change(() => { element.hidden = !element.hidden; if (element.hidden && this.selection === id) this.selection = null; });
+  }
+
+  /** A page template: its frames added to this page, ready for the art. */
+  public applyTemplate(layout: ComicLayoutId): void {
+    const frames = templateFrames(layout);
+    this.change(() => { this.page.elements.push(...frames); this.selection = null; });
+  }
+
   /** Arrow keys: a small step (Shift: a bigger one). */
   public nudge(dx: number, dy: number): void {
     const element = this.selected;
@@ -142,6 +178,13 @@ export class VisualEditorModel {
     const from = this.pageIndex, to = from + offset;
     if (to < 0 || to >= this.document.pages.length) return;
     this.change(() => { const [page] = this.document.pages.splice(from, 1); this.document.pages.splice(to, 0, page!); this.pageIndex = to; });
+  }
+
+  /** A page dragged to another place in the strip. */
+  public movePageTo(from: number, to: number): void {
+    const pages = this.document.pages;
+    if (this.scope !== "pages" || from === to || from < 0 || to < 0 || from >= pages.length || to >= pages.length) return;
+    this.change(() => { const [page] = pages.splice(from, 1); pages.splice(to, 0, page!); this.pageIndex = to; this.selection = null; });
   }
 
   public setBackground(color: string): void { this.change(() => { this.page.background = color; }, { merge: `background:${this.page.id}` }); }

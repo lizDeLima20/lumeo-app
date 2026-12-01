@@ -36,6 +36,36 @@ describe("Lumeo — Meu Feed no Drive do autor", () => {
     assert.equal(drive.files.size, 4, "nenhuma pasta duplicada");
   });
 
+  it("Meus Livros e Minhas HQs nascem públicas (qualquer pessoa com o link: leitor); a raiz e os projetos privados nunca", async () => {
+    const drive = new FakeDrive();
+    const feed = await new AuthorDriveWorkspace(tokens(drive), "autor@gmail.com", drive.fetch, noWait).feed();
+    const shared = (id: string) => drive.files.get(id)!.shared;
+    assert.equal(shared(feed.publicBooks), true); assert.equal(shared(feed.publicComics), true);
+    assert.equal(shared(feed.feedRoot), false, "compartilhar a raiz abriria os projetos privados");
+    assert.equal(shared(feed.privateProjects), false);
+    assert.equal(drive.files.get(feed.publicBooks)!.appProperties.lumeoShared, "1");
+    const permission = drive.calls.filter(call => call.endsWith("/permissions"));
+    assert.equal(permission.length, 2);
+    const source = read("src/drive/AuthorDriveWorkspace.ts");
+    assert.match(source, /role: "reader", type: "anyone", allowFileDiscovery: false/, "só leitura (ver e baixar), sem aparecer em buscas");
+    assert.doesNotMatch(source, /copyRequiresWriterPermission/, "o download continua liberado");
+    // Another device (or the next publication) finds the same folders and does not share them again.
+    const again = await new AuthorDriveWorkspace(tokens(drive), "autor@gmail.com", drive.fetch, noWait).feed();
+    assert.deepEqual(again, feed);
+    assert.equal(drive.calls.filter(call => call.endsWith("/permissions")).length, 2, "compartilhadas uma vez só");
+    assert.equal(drive.files.size, 4, "nenhuma pasta duplicada");
+  });
+
+  it("conectar a conta do Drive já cria o Lumeo — Meu Feed com as pastas de publicação públicas", async () => {
+    const drive = new FakeDrive();
+    const service = new DriveConnectionService(new DriveConnectionStore(new Memory()), tokens(drive), drive.fetch);
+    const connection = await service.connect();
+    const root = drive.files.get(connection.feedRootId)!;
+    assert.equal(root.name, FEED_FOLDER_NAMES.feedRoot);
+    const children = [...drive.files.values()].filter(file => file.parents.includes(root.id));
+    assert.deepEqual(children.filter(file => file.shared).map(file => file.name).sort(), [FEED_FOLDER_NAMES.publicBooks, FEED_FOLDER_NAMES.publicComics].sort());
+  });
+
   it("a pasta 'Lumeo' da primeira versão é adotada como raiz; com duas raízes vale a mais antiga", async () => {
     const drive = new FakeDrive();
     const old = drive.seed({ name: "Lumeo", mimeType: "application/vnd.google-apps.folder" });
@@ -55,7 +85,8 @@ describe("Lumeo — Meu Feed no Drive do autor", () => {
     const file = drive.files.get(first.id)!;
     assert.deepEqual(file.parents, [feed.publicComics]);
     assert.equal(file.shared, true);
-    assert.equal([...drive.files.values()].filter(value => value.shared).length, 1, "pastas e projetos nunca são compartilhados");
+    assert.deepEqual([...drive.files.values()].filter(value => value.shared).map(value => value.id).sort(), [feed.publicBooks, feed.publicComics, first.id].sort(),
+      "públicos: as pastas de publicação e o arquivo; nunca a raiz nem os projetos privados");
     const same = await workspace.publish("A-Torre.cbz", "application/vnd.comicbook+zip", bytes("v1"), { visibility: "public", folder: "publicComics" });
     assert.equal(same.id, first.id, "mesmo conteúdo: reaproveitado");
     const updated = await workspace.publish("A-Torre.cbz", "application/vnd.comicbook+zip", bytes("versão 2"), { visibility: "public", folder: "publicComics", replaceFileId: first.id });

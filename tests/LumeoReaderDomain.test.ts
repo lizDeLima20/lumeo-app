@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import middleware, { config as middlewareConfig } from "../middleware";
+import middleware, { config as middlewareConfig, rootTarget } from "../middleware";
 import { DEFAULT_WEB_ORIGINS, webOrigins, withCors } from "../supabase/functions/_shared/cors";
 
 /* lumeoreader.com: the public home page, CORS for the Lumeo Web, Firebase's sign-in on the own domain,
@@ -132,5 +132,33 @@ describe("lumeoreader.com: Firebase, App Links e o domínio antigo preservado", 
     assert.match(share, /"https:\/\/lumeoreader\.com"/);
     assert.doesNotMatch(share, /headers\.host|x-forwarded-host/, "o Host da requisição nunca vira o endereço canônico");
     assert.match(read("public/robots.txt"), /Disallow: \/api\//);
+  });
+});
+
+describe("lumeoreader.com como o próprio Lumeo Web (transição preparada, não ativada)", () => {
+  it("hoje a raiz continua sendo a página inicial da verificação OAuth; LUMEO_ROOT=app vira o app, sem código novo", () => {
+    assert.equal(rootTarget("lumeoreader.com", {}), "home", "sem a variável: a página cadastrada no OAuth continua na raiz");
+    assert.equal(rootTarget("www.lumeoreader.com", {}), "home");
+    assert.equal(rootTarget("lumeoreader.com", { LUMEO_ROOT: "app" }), "app");
+    assert.equal(rootTarget("LumeoReader.com", { LUMEO_ROOT: " APP " }), "app");
+    assert.equal(rootTarget("lumeoreader.com", { LUMEO_ROOT: "qualquer" }), "home", "só o valor exato muda");
+    for (const host of ["lumeo-livros.vercel.app", "localhost", "lumeo-livros-git-x-delima-dev.vercel.app"]) {
+      assert.equal(rootTarget(host, {}), "app", host); assert.equal(rootTarget(host, { LUMEO_ROOT: "app" }), "app", host);
+    }
+    const previous = process.env.LUMEO_ROOT;
+    try {
+      process.env.LUMEO_ROOT = "app";
+      assert.equal(middleware(new Request("https://lumeoreader.com/")).headers.get("x-middleware-next"), "1");
+      delete process.env.LUMEO_ROOT;
+      assert.equal(middleware(new Request("https://lumeoreader.com/")).headers.get("x-middleware-rewrite"), "https://lumeoreader.com/home.html");
+    } finally { if (previous === undefined) delete process.env.LUMEO_ROOT; else process.env.LUMEO_ROOT = previous; }
+  });
+
+  it("a página institucional fica em /sobre em qualquer domínio e o app instalado ainda consegue abri-la", () => {
+    const vercel = JSON.parse(read("vercel.json")) as { rewrites: { source: string; destination: string }[] };
+    for (const source of ["/sobre", "/sobre/"]) assert.ok(vercel.rewrites.some(rule => rule.source === source && rule.destination === "/home.html"), source);
+    assert.match(read("public/home.js"), /window\.location\.pathname === "\/" && window\.matchMedia/, "só a raiz manda o app instalado para a biblioteca");
+    const docs = read("docs/DOMINIO_LUMEOREADER.md");
+    assert.match(docs, /## Transição/); assert.match(docs, /LUMEO_ROOT=app/);
   });
 });

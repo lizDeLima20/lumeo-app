@@ -8,6 +8,16 @@
 .page-heading { display: grid; gap: var(--spacing-xs); margin-bottom: 2.5rem; }
 @media (min-width: 48rem) { .header__inner { padding-inline: var(--spacing-lg); } .page-shell { padding-top: 4.5rem; } }
 @media (min-width: 64rem) { .header__nav--desktop { display: flex; } }
+/* The desktop bar never runs over the brand: the brand keeps its size, the links shrink their gaps and,
+   on a narrow computer or a tablet held sideways, the row scrolls instead of overlapping. */
+@media (min-width: 64rem) {
+  .header__inner { gap: var(--spacing-sm); }
+  .header__inner > .brand { flex: 0 0 auto; }
+  .header__nav--desktop { flex: 0 1 auto; min-width: 0; gap: .15rem; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: none; }
+  .header__nav--desktop::-webkit-scrollbar { display: none; }
+  .header__nav--desktop .nav-link { padding-inline: .55rem; }
+}
+@media (min-width: 80rem) { .header__inner { max-width: 90rem; } }
 .brand{position:relative;min-height:3.7rem}.brand__identity{display:grid;line-height:1;padding-bottom:.55rem}.brand__tagline{position:absolute;bottom:.05rem;left:0;color:var(--color-muted);font-size:.42rem;font-weight:650;letter-spacing:.24em;text-transform:uppercase;white-space:nowrap}
 :root[data-theme="dark"] #app-header { border-bottom-color:rgba(205,139,67,.42);background:linear-gradient(135deg,#0d0c10,#171620);box-shadow:0 .35rem 0 #603519,0 .55rem .8rem rgba(0,0,0,.28); }
 :root[data-theme="dark"] .brand { color:#f7e4c0; }:root[data-theme="dark"] .brand__tagline { color:#b8b1bd; }

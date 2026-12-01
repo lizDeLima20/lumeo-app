@@ -31,7 +31,8 @@ export class MyWorksView extends BaseView {
     const actions = el("div", "community-view__shortcuts");
     // Where the works are stored: the author's own Google Drive accounts (only where Drive can be authorized).
     const storage = this.community.drive ? new DriveAccountsPanel(this.community.drive.connections).render() : null;
-    root.append(back, head, profile, ...(storage ? [storage] : []), tabs, actions, status, list, blocks);
+    const demo = this.community.demo ? [el("p", "community-preview-note", tr("community.preview.note"))] : [];
+    root.append(back, head, ...demo, profile, ...(storage ? [storage] : []), tabs, actions, status, list, blocks);
 
     let works: CommunityWork[] = [], projects: StudioProjectSummary[] = [], closed = false;
     const paintTabs = (): void => tabs.replaceChildren(...(["book", "comic"] as const).map(kind => {

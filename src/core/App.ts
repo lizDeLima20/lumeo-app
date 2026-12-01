@@ -61,7 +61,7 @@ import { HomeView } from "../views/HomeView";
 import { LumeoStudio } from "../studio/LumeoStudio";
 import { StudioView } from "../views/studio/StudioView";
 import { StudioCloud } from "../studio/sync/StudioCloud";
-import { comingSoon } from "../features/ComingSoon";
+import { comingSoon, previewFeatures } from "../features/ComingSoon";
 import { LumeoCommunity } from "../community/LumeoCommunity";
 import { HttpCommunityApi, NativeCommunityApi, UnavailableCommunityApi, type CommunityApi } from "../community/CommunityApi";
 import { LumeoServerHttp } from "../platform/LumeoServerHttp";
@@ -73,13 +73,9 @@ import { NativeGoogleDriveAuthorization } from "../services/NativeGoogleDriveAut
 import { LibrarySyncEngine, syncUnavailable } from "../sync/LibrarySyncEngine";
 import { IndexedDbLibraryStore } from "../sync/IndexedDbLibraryStore";
 import { HttpSyncTransport, NativeSyncTransport, StoredSyncState } from "../sync/SyncTransports";
-import { PreviewCommunityApi } from "../community/PreviewCommunityApi";
 import type { CommunityNavigation } from "../views/community/CommunityDom";
-import { CommunityView } from "../views/community/CommunityView";
-import { CommunityWorkView } from "../views/community/CommunityWorkView";
-import { CommunityAuthorView } from "../views/community/CommunityAuthorView";
-import { MyWorksView } from "../views/community/MyWorksView";
-import { ModerationView } from "../views/community/ModerationView";
+import { LazyView } from "../views/LazyView";
+import type { BaseView } from "../views/BaseView";
 import { AudiobooksView } from "../views/AudiobooksView";
 import { LibraryView } from "../views/LibraryView";
 import { LoginView } from "../views/LoginView";
@@ -301,11 +297,14 @@ export class App {
       myWorks: () => this.router.navigate("my-works"), moderation: () => this.router.navigate("community-moderation"),
       studio: projectId => this.router.navigate("studio", projectId ? { project: projectId } : {}),
     };
-    this.router.register("community", () => new CommunityView(this.community(), community));
-    this.router.register("community-work", (params) => new CommunityWorkView(this.community(), params.get("id") ?? "", community));
-    this.router.register("community-author", (params) => new CommunityAuthorView(this.community(), params.get("uid") ?? "", community));
-    this.router.register("my-works", () => new MyWorksView(this.community(), this.studio(), community));
-    this.router.register("community-moderation", () => new ModerationView(this.community(), community));
+    // The Comunidade's screens arrive with their own chunk, the first time one opens.
+    const screens = () => import("../views/community/CommunityScreens");
+    const lazy = (load: () => Promise<BaseView>) => new LazyView(load, { loading: I18nManager.shared.t("community.loading"), failed: I18nManager.shared.t("community.error.generic") });
+    this.router.register("community", () => lazy(async () => new (await screens()).CommunityView(await this.community(), community)));
+    this.router.register("community-work", (params) => lazy(async () => new (await screens()).CommunityWorkView(await this.community(), params.get("id") ?? "", community)));
+    this.router.register("community-author", (params) => lazy(async () => new (await screens()).CommunityAuthorView(await this.community(), params.get("uid") ?? "", community)));
+    this.router.register("my-works", () => lazy(async () => new (await screens()).MyWorksView(await this.community(), this.studio(), community)));
+    this.router.register("community-moderation", () => lazy(async () => new (await screens()).ModerationView(await this.community(), community)));
     this.router.register("studio", (params) => new StudioView(this.studio(), params.get("project"),
       { home: () => this.router.navigate("home"), open: id => this.router.navigate("studio", id ? { project: id } : {}) }, this.studioCloud()));
     this.router.register("audiobooks", () => new AudiobooksView({
@@ -803,14 +802,20 @@ export class App {
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") run(); });
   }
 
-  /** The signed-in account's Community. The Android app talks to Lumeo's server; a development
-   *  browser gets an in-memory preview; any other build shows the Community as not open yet. */
-  private community(): LumeoCommunity {
+  /** The signed-in account's Community. The Android app and the Lumeo Web signed in with Firebase
+   *  talk to Lumeo's server; a development browser gets an in-memory preview and a Vercel test
+   *  preview (VITE_LUMEO_PREVIEW_FEATURES) a demonstration kept in that browser; any other build
+   *  shows the Community as not open yet. */
+  private async community(): Promise<LumeoCommunity> {
     const owner = this.state.currentUser?.id ?? LEGACY_NAMESPACE;
     if (this.communityOfAccount?.owner !== owner) {
+      // The demonstrations (development and test previews) load only there.
       const api: CommunityApi = NativeCommunityApi.available ? new NativeCommunityApi()
         : FirebaseAccount.web ? new HttpCommunityApi(new LumeoServerHttp(fresh => FirebaseAccount.webIdToken(fresh)))
-        : import.meta.env.DEV ? new PreviewCommunityApi() : new UnavailableCommunityApi();
+        : import.meta.env.DEV ? new (await import("../community/PreviewCommunityApi")).PreviewCommunityApi()
+        : previewFeatures() ? (await import("../community/PreviewCommunityStore")).persistedPreviewCommunity(globalThis.localStorage ?? null, `lumeo:${owner}:community:preview`)
+        : new UnavailableCommunityApi();
+      if (this.communityOfAccount?.owner === owner) return this.communityOfAccount.community;
       const user = this.state.currentUser;
       const connections = this.driveConnections();
       const drive = connections ? new AuthorDrive(connections) : null;

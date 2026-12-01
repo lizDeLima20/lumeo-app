@@ -1,0 +1,20 @@
+# Uploaded by `vercel deploy` (test previews of the Lumeo Web): only what the site and its API need.
+.git/
+.vercel/
+.env
+.env.*
+node_modules/
+dist/
+server-dist/
+android/
+artifacts/
+dev/
+docs/
+functions/
+lumeo-android-site/
+pagina-de-vendas/
+prototypes/
+supabase/
+tests/
+tools/
+*.log

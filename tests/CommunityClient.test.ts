@@ -33,13 +33,14 @@ describe("Comunidade: obras no Google Drive do autor", () => {
     assert.doesNotMatch(read("src/community/AuthorDrive.ts") + read("src/drive/AuthorDriveWorkspace.ts"), /auth\/drive"|drive\.readonly|supabase|storage\.from/i);
   });
 
-  it("envia o arquivo para 'Lumeo — Meu Feed' do autor e compartilha só o arquivo, como leitor (Drive simulado)", async () => {
+  it("envia o arquivo para 'Lumeo — Meu Feed' do autor e publica na pasta pública do autor, como leitor (Drive simulado)", async () => {
     const drive = new FakeDrive(), store = new DriveConnectionStore(new MemoryStorage());
     const service = new DriveConnectionService(store, { token: async () => "token-1", revoke: async () => undefined }, drive.fetch);
     const upload = await new AuthorDrive(service).publish("A-Torre.pdf", "application/pdf", new Uint8Array([1, 2, 3]), { folder: "publicBooks", role: "workFile" });
     assert.equal(upload.viewUrl, `https://drive.google.com/file/d/${upload.fileId}/view`);
     const shared = [...drive.files.values()].filter(file => file.shared);
-    assert.deepEqual(shared.map(file => file.name), ["A-Torre.pdf"]);
+    // Public: the publication folders (from the start) and the published file; never the root or the private projects.
+    assert.deepEqual(shared.map(file => file.name).sort(), ["A-Torre.pdf", "Meus Livros", "Minhas HQs"].sort());
     const denied = new AuthorDrive(new DriveConnectionService(new DriveConnectionStore(new MemoryStorage()), { token: async () => { throw new Error("no"); }, revoke: async () => undefined }, drive.fetch));
     await assert.rejects(denied.publish("x.pdf", "application/pdf", new Uint8Array([1]), { folder: "publicBooks", role: "workFile" }), (error: AuthorDriveFailure) => error.code === "DRIVE_DENIED");
   });

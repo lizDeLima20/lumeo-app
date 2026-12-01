@@ -1,14 +1,22 @@
 import type { BookProject } from "../../studio/domain/BookProject";
 import type { LumeoStudio } from "../../studio/LumeoStudio";
+import { VisualEditorModel } from "../../studio/visual/VisualEditorModel";
 import { StudioEditor } from "./StudioEditor";
 import { button, el, labelled, tr } from "./StudioDom";
+import { VisualEditorView } from "./visual/VisualEditorView";
 
 /**
- * Editor de livros: the chapters in a row of tabs (moved with the arrows), the chapter's title
- * and text, and a word count. Plain text; the export makes the EPUB and the PDF from it.
+ * Editor de livros, in two ways the author switches between:
+ * - **Texto**: the chapters in a row of tabs (moved with the arrows), the chapter's title and text,
+ *   and a word count; the export makes the EPUB (reflowable) and the text PDF from it;
+ * - **Páginas ilustradas**: pages laid out one by one in the visual editor, as in the comic editor
+ *   (illustrations, a title page, a dedication or a whole picture book); exported after the cover
+ *   and before the chapters.
  */
 export class BookEditor extends StudioEditor<BookProject> {
   private currentId: string;
+  private mode: "text" | "pages" = "text";
+  private view: VisualEditorView | null = null;
 
   public constructor(project: BookProject, studio: LumeoStudio, onBack: () => void) {
     super(project, studio, onBack);
@@ -18,6 +26,30 @@ export class BookEditor extends StudioEditor<BookProject> {
   protected className(): string { return "studio-book-editor"; }
 
   protected paintBody(): void {
+    this.closeVisual();
+    this.body.dataset.mode = this.mode;
+    const modes = el("div", "studio-mode-switch"); modes.setAttribute("role", "group"); modes.setAttribute("aria-label", tr("studio.book.mode"));
+    for (const [mode, label] of [["text", "studio.book.modeText"], ["pages", "studio.book.modePages"]] as const) {
+      const item = button("studio-mode-switch__option", tr(label), () => { if (this.mode !== mode) { this.mode = mode; this.paintBody(); } });
+      item.setAttribute("aria-pressed", String(this.mode === mode));
+      modes.append(item);
+    }
+    const content = el("div", "studio-book-editor__content");
+    this.body.replaceChildren(modes, content);
+    if (this.mode === "pages") this.paintPages(content); else this.paintText(content);
+  }
+
+  private paintPages(content: HTMLElement): void {
+    content.replaceChildren(el("p", "studio-panel__note", tr("studio.book.pagesHelp")), el("p", "studio-panel__note", tr("studio.visual.loading")));
+    void this.visualDocument().then(document => {
+      if (this.mode !== "pages" || !content.isConnected) return;
+      const model = new VisualEditorModel(document, "pages");
+      this.view = new VisualEditorView(model, this.studio, () => this.visualChanged(model.document));
+      content.replaceChildren(el("p", "studio-panel__note", tr("studio.book.pagesHelp")), this.view.render());
+    });
+  }
+
+  private paintText(content: HTMLElement): void {
     const chapters = this.project.chapters;
     const chapter = this.project.chapter(this.currentId) ?? this.project.chapterAt(0);
     this.currentId = chapter.id;
@@ -52,6 +84,8 @@ export class BookEditor extends StudioEditor<BookProject> {
 
     const tools = el("div", "studio-book-editor__tools");
     tools.append(move(-1, "studio.book.moveEarlier", "‹", index === 0), move(1, "studio.book.moveLater", "›", index === chapters.length - 1), remove);
-    this.body.replaceChildren(tabs, labelled(tr("studio.book.chapterTitle"), title), tools, text, words);
+    content.replaceChildren(tabs, labelled(tr("studio.book.chapterTitle"), title), tools, text, words);
   }
+
+  protected override closeVisual(): void { this.view?.destroy(); this.view = null; }
 }

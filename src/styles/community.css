@@ -133,3 +133,5 @@
 .community-mod-card__auto[data-risk="high"] { border-left-color: #b3264b; }
 .community-mod-card__auto[data-risk="medium"] { border-left-color: #c58a00; }
 .community-mod-card__auto[data-risk="low"] { border-left-color: #2f8a5b; }
+/* A Vercel test preview: the Community is a demonstration kept in this browser. */
+.community-preview-note { margin: 0; padding: .7rem .9rem; border: 1px dashed var(--color-primary); border-radius: var(--radius-md); color: var(--color-text); background: var(--color-primary-soft); font-size: .9rem; overflow-wrap: anywhere; }

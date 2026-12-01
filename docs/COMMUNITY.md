@@ -42,10 +42,19 @@ Livros e HQs de autores independentes dentro do Lumeo. Cada obra tem capa, sinop
 3. **Publicar**: título, sinopse (≥ 20 caracteres), gênero, idioma e como foi criada (sem IA / com ajuda de IA / gerada por IA, mais detalhes opcionais).
    - **Capa**: a do Estúdio ou uma imagem do aparelho, enviadas ao Drive do autor.
    - **Arquivo**:
-     - **Exportar para o meu Google Drive**: PDF, EPUB ou CBZ, gerado no celular e enviado para a pasta "Lumeo" do autor, compartilhado como "qualquer pessoa com o link: leitor";
+     - **Exportar para o meu Google Drive**: PDF, EPUB ou CBZ, gerado no aparelho e enviado para "Meus Livros" ou "Minhas HQs" (pastas públicas do autor, "qualquer pessoa com o link: leitor");
      - ou **colar o link compartilhável** de um arquivo ou pasta do Drive.
    - **Salvar rascunho** ou **Enviar para revisão**. O servidor recusa obras incompletas e diz o que falta.
 4. **Revisão** pela moderação. O resultado (e o motivo, se não aprovada) aparece em Minhas obras.
+
+### Google Drive: pastas públicas de publicação
+
+- **Ao conectar a conta do Drive**, o Lumeo cria sozinho a estrutura **Lumeo — Meu Feed** com **Meus Livros**, **Minhas HQs** e **Projetos privados**. As próximas publicações (de qualquer aparelho) reencontram as mesmas pastas pelo marcador `appProperties.lumeoRole`: nada é duplicado, mesmo se o autor renomear ou mover.
+- **Meus Livros e Minhas HQs são públicas desde a criação**: "Qualquer pessoa com o link: leitor" (ver e baixar; não aparecem em buscas). O compartilhamento é feito uma vez e marcado na própria pasta (`lumeoShared=1`), então nenhum outro aparelho repete.
+- **O leitor não precisa de login no Google** para abrir as obras: elas são públicas por link.
+- **A raiz "Lumeo — Meu Feed" e "Projetos privados" nunca são compartilhadas**: no Drive, a permissão de uma pasta passa para tudo o que ela contém. Compartilhar a raiz abriria os projetos privados.
+- **Moderação continua obrigatória**: o arquivo fica no Drive público do autor, mas **só entra no feed da Comunidade depois de aprovado**. O Lumeo nunca divulga o link da pasta, só o link do arquivo aprovado.
+- O Supabase guarda só os identificadores (id do arquivo, link), metadados e interações. Nenhum arquivo de obra passa pelo servidor.
 
 ### Google Drive: permissão mínima
 

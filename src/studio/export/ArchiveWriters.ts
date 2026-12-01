@@ -39,7 +39,8 @@ export class CbzWriter {
  * The mimetype entry comes first and uncompressed, as the format requires.
  */
 export class EpubWriter {
-  public book(chapters: readonly EpubChapter[], cover: ArchiveImage | null, info: WorkInfo): Uint8Array {
+  /** `illustrations`: illustrated pages (title page, pictures), after the cover and before the chapters. */
+  public book(chapters: readonly EpubChapter[], cover: ArchiveImage | null, info: WorkInfo, illustrations: readonly ArchiveImage[] = []): Uint8Array {
     const items: string[] = [], spine: string[] = [], nav: string[] = [], files: Zippable = this.base();
     if (cover) {
       files["OEBPS/images/cover.jpg"] = [cover.bytes, { level: 0 }];
@@ -47,6 +48,13 @@ export class EpubWriter {
       items.push('<item id="cover-image" href="images/cover.jpg" media-type="image/jpeg" properties="cover-image"/>', '<item id="cover" href="cover.xhtml" media-type="application/xhtml+xml"/>');
       spine.push('<itemref idref="cover"/>');
     }
+    illustrations.forEach((image, index) => {
+      const base = `illustration-${pad(index)}`;
+      files[`OEBPS/images/${base}.jpg`] = [image.bytes, { level: 0 }];
+      files[`OEBPS/${base}.xhtml`] = strToU8(this.page(info, "", `<img src="images/${base}.jpg" alt="" style="max-width:100%;max-height:100%"/>`, "text-align:center;margin:0"));
+      items.push(`<item id="i-${base}" href="images/${base}.jpg" media-type="image/jpeg"/>`, `<item id="${base}" href="${base}.xhtml" media-type="application/xhtml+xml"/>`);
+      spine.push(`<itemref idref="${base}"/>`);
+    });
     chapters.forEach((chapter, index) => {
       const name = `chapter-${pad(index)}.xhtml`;
       const paragraphs = chapter.body.replace(/\r/g, "").split(/\n\s*\n/).map(block => block.trim()).filter(Boolean)

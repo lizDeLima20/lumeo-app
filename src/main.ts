@@ -9,6 +9,17 @@ import "./styles/book-physical.css";
 import "./styles/auth.css";
 import "./styles/home.css";
 import "@fontsource-variable/literata";
+// The Estúdio's fonts (SIL OFL): only their @font-face rules load here; each file is fetched the first
+// time a text uses it (and kept offline by the service worker). Latin subset: Portuguese and Spanish.
+import "@fontsource/comic-neue/latin-400.css";
+import "@fontsource/comic-neue/latin-700.css";
+import "@fontsource/comic-neue/latin-400-italic.css";
+import "@fontsource/comic-neue/latin-700-italic.css";
+import "@fontsource/bangers/latin-400.css";
+import "@fontsource/courier-prime/latin-400.css";
+import "@fontsource/courier-prime/latin-700.css";
+import "@fontsource/courier-prime/latin-400-italic.css";
+import "@fontsource/courier-prime/latin-700-italic.css";
 import "./styles/reader.css";
 import "./styles/reading-review.css";
 import "./styles/comic.css";
