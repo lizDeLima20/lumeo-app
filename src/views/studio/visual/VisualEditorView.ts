@@ -5,7 +5,9 @@ import type { LumeoStudio } from "../../../studio/LumeoStudio";
 import { drawElement, FONT_STACKS, type ImageLookup } from "../../../studio/visual/SceneRenderer";
 import { snapMove, type PagePlacement, type SnapGuide } from "../../../studio/visual/Snapping";
 import { ensureFonts } from "../../../studio/visual/StudioFonts";
-import { PAGE_BASE, PAGE_WIDTH, pageHeight, type BalloonEl, type BalloonStyle, type FontFamily, type VisualElement, type VisualPage } from "../../../studio/visual/VisualDocument";
+import { PAGE_BASE, PAGE_WIDTH, PAINT_SIZE_RANGE, pageHeight, paintElement, type BalloonEl, type BalloonStyle, type FontFamily, type VisualElement, type VisualPage } from "../../../studio/visual/VisualDocument";
+import { BackgroundColor } from "../../../studio/visual/BackgroundColor";
+import { StudioUi } from "../StudioUi";
 import type { VisualEditorModel } from "../../../studio/visual/VisualEditorModel";
 import { button, el, imageErrorText, labelled, pickImages, tr } from "../StudioDom";
 import { pageFileKind } from "../../../studio/media/StudioPageImporter";
@@ -13,7 +15,7 @@ import { PageImportDialog, pickPageFiles } from "../PageImportDialog";
 
 type KonvaModule = typeof Konva;
 const TYPE_KEYS: Readonly<Record<VisualElement["type"], TranslationKey>> = {
-  text: "studio.visual.text", image: "studio.visual.image", frame: "studio.visual.frame", balloon: "studio.visual.balloon", shape: "studio.visual.shape",
+  text: "studio.visual.text", image: "studio.visual.image", frame: "studio.visual.frame", balloon: "studio.visual.balloon", shape: "studio.visual.shape", paint: "studio.edit.paintLayer",
 };
 const FONTS: readonly FontFamily[] = ["serif", "sans", "comic", "display", "mono"];
 const BALLOONS: readonly BalloonStyle[] = ["speech", "thought", "shout", "caption"];
@@ -28,6 +30,8 @@ const PLACEMENTS: ReadonlyArray<[PagePlacement, string, TranslationKey]> = [
 const ZOOM = { min: 0.25, max: 4 } as const;
 /** How close (in screen pixels) an edge must come to a guide to snap to it. */
 const SNAP_PX = 7;
+/** What the pointer does on the page: select and move, paint over with the background ("Apagar"), or paint in a colour. */
+type PointerTool = "select" | "erase" | "brush";
 
 /**
  * The visual editor of the Estúdio (Konva, loaded only when it opens): the page on a canvas with
@@ -68,6 +72,14 @@ export class VisualEditorView {
   private fittedPage = "";
   private fittedHeight = 0;
   private readonly keydown = (event: KeyboardEvent): void => this.shortcut(event);
+  /** The Lumeo Web's editor: named tools, "Apagar" and the brush (the Android app keeps its own). */
+  private readonly simple = StudioUi.simple;
+  private pointerTool: PointerTool = "select";
+  private readonly brush = { size: 40, color: "#d62f2f", auto: true, eraseColor: "#ffffff" };
+  private stroke: { points: number[]; color: string; size: number; line: Konva.Line } | null = null;
+  private readonly toolButtons = new Map<PointerTool, HTMLButtonElement>();
+  /** "Mais" closes on a click elsewhere; the listener goes with the editor. */
+  private menuOutside: ((event: MouseEvent) => void) | null = null;
   private readonly pasted = (event: ClipboardEvent): void => this.paste(event);
 
   public constructor(private readonly model: VisualEditorModel, private readonly studio: LumeoStudio, private readonly onChanged: () => void) {
@@ -84,7 +96,18 @@ export class VisualEditorView {
     const tools = el("div", "visual-editor__tools"); tools.setAttribute("role", "toolbar"); tools.setAttribute("aria-label", tr("studio.visual.tools"));
     const zoom = el("div", "visual-editor__zoom-group");
     zoom.append(this.tool("−", "studio.visual.zoomOut", () => this.setZoom(this.zoom / 1.25)), this.zoomButton, this.tool("+", "studio.visual.zoomIn", () => this.setZoom(this.zoom * 1.25)));
-    tools.append(
+    if (this.simple) {
+      this.root.classList.add("visual-editor--simple");
+      tools.classList.add("visual-editor__tools--simple");
+      tools.append(
+        this.named("➤", "studio.edit.select", () => this.setTool("select"), "select"),
+        this.named("T", "studio.edit.text", () => { this.setTool("select"); this.model.add("text"); }),
+        this.named("💬", "studio.edit.balloon", () => { this.setTool("select"); this.model.add("balloon"); }),
+        this.named("🖼", "studio.edit.image", () => { this.setTool("select"); void this.addImage(); }),
+        this.named("⌫", "studio.edit.erase", () => this.setTool(this.pointerTool === "erase" ? "select" : "erase"), "erase"),
+        this.moreTools(), this.undoButton, this.redoButton, zoom);
+      this.setTool("select");
+    } else tools.append(
       this.tool("T", "studio.visual.addText", () => this.model.add("text")),
       this.tool("🖼", "studio.visual.addImage", () => void this.addImage()),
       this.tool("▭", "studio.visual.addFrame", () => this.model.add("frame")),
@@ -103,12 +126,103 @@ export class VisualEditorView {
     this.disposeModel?.(); this.resizeObserver?.disconnect();
     document.removeEventListener("keydown", this.keydown);
     document.removeEventListener("paste", this.pasted);
+    if (this.menuOutside) document.removeEventListener("click", this.menuOutside);
     this.stage?.destroy(); this.stage = null;
     this.bitmaps.forEach(bitmap => bitmap.close()); this.bitmaps.clear();
   }
 
   private tool(icon: string, label: TranslationKey, run: () => void, params?: Record<string, string | number>): HTMLButtonElement {
     const item = button("visual-editor__tool", icon, run); item.setAttribute("aria-label", tr(label, params)); item.title = tr(label, params); return item;
+  }
+
+  /** A tool with its name under the icon (the Lumeo Web): what it does is read, not guessed. */
+  private named(icon: string, label: TranslationKey, run: () => void, pointer?: PointerTool): HTMLButtonElement {
+    const item = button("visual-editor__tool visual-editor__tool--named", "", run);
+    item.append(el("span", "visual-editor__tool-icon", icon), el("span", "visual-editor__tool-label", tr(label)));
+    item.title = tr(label);
+    if (pointer) { item.dataset.tool = pointer; this.toolButtons.set(pointer, item); }
+    return item;
+  }
+
+  /** "Mais": the tools used less often (panels, shapes, the colour brush, page templates). */
+  private moreTools(): HTMLElement {
+    const menu = el("details", "studio-menu visual-editor__more");
+    const summary = el("summary", "visual-editor__tool visual-editor__tool--named");
+    summary.append(el("span", "visual-editor__tool-icon", "⋯"), el("span", "visual-editor__tool-label", tr("studio.edit.more")));
+    const list = el("div", "studio-menu__list"); list.setAttribute("role", "menu");
+    const item = (icon: string, label: TranslationKey, run: () => void, pointer?: PointerTool): HTMLButtonElement => {
+      const entry = button("studio-menu__item", `${icon}  ${tr(label)}`, () => { menu.open = false; run(); });
+      entry.setAttribute("role", "menuitem");
+      if (pointer) { entry.dataset.tool = pointer; this.toolButtons.set(pointer, entry); }
+      return entry;
+    };
+    list.append(item("▭", "studio.edit.frame", () => { this.setTool("select"); this.model.add("frame"); }),
+      item("◯", "studio.edit.shape", () => { this.setTool("select"); this.model.add("shape"); }),
+      item("🖌", "studio.edit.brush", () => this.setTool(this.pointerTool === "brush" ? "select" : "brush"), "brush"));
+    if (this.model.scope === "pages") {
+      const template = this.templatePicker(); template.addEventListener("change", () => { menu.open = false; });
+      list.append(labelled(tr("studio.visual.template"), template, "studio-field visual-editor__menu-field"));
+    }
+    this.menuOutside = event => { if (menu.open && !menu.contains(event.target as Node)) menu.open = false; };
+    document.addEventListener("click", this.menuOutside);
+    menu.append(summary, list);
+    return menu;
+  }
+
+  /** Select, "Apagar" or the brush: the page's elements stand still while painting, and the inspector shows the brush. */
+  private setTool(next: PointerTool): void {
+    this.endStroke();
+    this.pointerTool = next;
+    this.root.dataset.tool = next;
+    this.toolButtons.forEach((item, tool) => item.setAttribute("aria-pressed", String(tool === next)));
+    // Painting with a finger must not scroll the page.
+    this.canvasBox.style.touchAction = next === "select" ? "" : "none";
+    if (next !== "select" && this.model.selection) this.model.select(null); else this.draw();
+  }
+
+  /** The stroke starts: its colour is the background's around the point ("Apagar", automatic) or the brush's. */
+  private beginStroke(): void {
+    if (this.pointerTool === "select" || !this.stage) return;
+    const at = this.stage.getPointerPosition();
+    if (!at) return;
+    const size = this.brush.size, color = this.pointerTool === "brush" ? this.brush.color : this.brush.auto ? this.sampleColor(at, size) : this.brush.eraseColor;
+    const x = at.x / this.scale, y = at.y / this.scale;
+    const line = new this.konva.Line({ points: [x, y, x, y], stroke: color, strokeWidth: size, lineCap: "round", lineJoin: "round", listening: false, name: "stroke" });
+    this.layer.add(line); this.layer.batchDraw();
+    this.stroke = { points: [x, y], color, size, line };
+  }
+
+  private extendStroke(): void {
+    if (!this.stroke || !this.stage) return;
+    const at = this.stage.getPointerPosition();
+    if (!at) return;
+    const x = at.x / this.scale, y = at.y / this.scale, points = this.stroke.points;
+    // A new point only after the pointer moved a little: smooth, and light to save.
+    if (Math.hypot(x - points[points.length - 2]!, y - points[points.length - 1]!) < Math.max(1, this.stroke.size / 8)) return;
+    points.push(x, y);
+    this.stroke.line.points(points.length === 2 ? [...points, ...points] : points);
+    this.layer.batchDraw();
+  }
+
+  /** The stroke ends: kept in the page as one undo step. */
+  private endStroke(): void {
+    const stroke = this.stroke;
+    if (!stroke) return;
+    this.stroke = null;
+    stroke.line.destroy();
+    const element = paintElement(stroke.points, stroke.color, stroke.size);
+    if (element) this.model.addPaint(element); else this.layer.batchDraw();
+  }
+
+  /** The colour covering most of the page around the point, as it is drawn now (imported page included). */
+  private sampleColor(at: { x: number; y: number }, size: number): string {
+    try {
+      const canvas = this.layer.getCanvas(), ratio = canvas.getPixelRatio(), context = canvas.getContext()._context;
+      const radius = Math.max(6, Math.min(60, size * this.scale * ratio * 0.75));
+      const left = Math.max(0, Math.round(at.x * ratio - radius)), top = Math.max(0, Math.round(at.y * ratio - radius));
+      const width = Math.max(1, Math.min(canvas.width - left, Math.round(radius * 2))), height = Math.max(1, Math.min(canvas.height - top, Math.round(radius * 2)));
+      return BackgroundColor.dominant(context.getImageData(left, top, width, height).data, this.model.page.background);
+    } catch { return this.model.page.background; }
   }
 
   private async start(): Promise<void> {
@@ -120,7 +234,10 @@ export class VisualEditorView {
       // Shift keeps the proportions from a corner (as in design tools); rotation snaps to 15°.
       rotationSnaps: [0, 45, 90, 135, 180, 225, 270, 315], shiftBehavior: "default",
       boundBoxFunc: (old, next) => (Math.abs(next.width) < 10 || Math.abs(next.height) < 10 ? old : next) });
-    this.stage.on("mousedown touchstart", event => { if (event.target === this.stage || event.target.name() === "page") this.model.select(null); });
+    this.stage.on("mousedown touchstart", event => { if (this.pointerTool === "select" && (event.target === this.stage || event.target.name() === "page")) this.model.select(null); });
+    this.stage.on("pointerdown", () => this.beginStroke());
+    this.stage.on("pointermove", () => this.extendStroke());
+    this.stage.on("pointerup pointercancel pointerleave", () => this.endStroke());
     this.disposeModel = this.model.onChange(() => { this.draw(); this.onChanged(); });
     this.resizeObserver = new ResizeObserver(() => this.fit()); this.resizeObserver.observe(this.canvasBox);
     document.addEventListener("keydown", this.keydown);
@@ -256,7 +373,7 @@ export class VisualEditorView {
     this.layer.add(this.transformer);
     const selected = this.model.selected;
     const node = selected ? this.layer.findOne(`#${selected.id}`) : null;
-    this.transformer.nodes(node && !selected?.locked ? [node] : []);
+    this.transformer.nodes(node && !selected?.locked && this.pointerTool === "select" ? [node] : []);
     if (selected?.type === "balloon" && selected.tail && selected.style !== "caption" && !selected.locked && !selected.hidden) this.layer.add(this.tailHandle(selected));
     this.layer.batchDraw();
     this.undoButton.disabled = !this.model.canUndo; this.redoButton.disabled = !this.model.canRedo;
@@ -266,7 +383,7 @@ export class VisualEditorView {
   /** One element: a Konva shape drawing it with drawElement, centered on its box (rotation around the center). */
   private node(element: VisualElement): Konva.Shape {
     const shape = new this.konva.Shape({ id: element.id, x: element.x + element.w / 2, y: element.y + element.h / 2, width: element.w, height: element.h,
-      offsetX: element.w / 2, offsetY: element.h / 2, rotation: element.rotation, draggable: !element.locked,
+      offsetX: element.w / 2, offsetY: element.h / 2, rotation: element.rotation, draggable: !element.locked && this.pointerTool === "select", listening: this.pointerTool === "select",
       sceneFunc: context => drawElement(context._context, { ...element, x: 0, y: 0, rotation: 0 }, this.lookup),
       hitFunc: (context, current) => { context.beginPath(); context.rect(0, 0, element.w, element.h); context.closePath(); context.fillStrokeShape(current); } });
     shape.on("mousedown touchstart", () => { if (this.model.selection !== element.id) this.model.select(element.id); });
@@ -282,7 +399,9 @@ export class VisualEditorView {
     shape.on("transformend", () => {
       const w = Math.max(10, element.w * shape.scaleX()), h = Math.max(10, element.h * shape.scaleY());
       shape.scale({ x: 1, y: 1 });
-      this.model.update(element.id, { x: shape.x() - w / 2, y: shape.y() - h / 2, w, h, rotation: Math.round(shape.rotation() * 10) / 10 });
+      // A stroke resized: its points and its width follow the box.
+      const stroke = element.type === "paint" ? (() => { const sx = w / element.w, sy = h / element.h; return { points: element.points.map((value, index) => Math.round(value * (index % 2 === 0 ? sx : sy) * 10) / 10), size: Math.max(PAINT_SIZE_RANGE.min, Math.min(PAINT_SIZE_RANGE.max, element.size * Math.sqrt(sx * sy))) }; })() : {};
+      this.model.update(element.id, { x: shape.x() - w / 2, y: shape.y() - h / 2, w, h, rotation: Math.round(shape.rotation() * 10) / 10, ...stroke } as Partial<VisualElement>);
     });
     if (element.type === "text" || element.type === "balloon") shape.on("dblclick dbltap", () => this.editText(element));
     return shape;
@@ -348,7 +467,27 @@ export class VisualEditorView {
 
   private paintInspector(): void {
     const selected = this.model.selected, page = this.model.page, box = el("div", "visual-editor__props");
-    if (!selected) {
+    if (this.simple && this.pointerTool !== "select") { this.inspector.replaceChildren(this.brushPanel()); return; }
+    const base = page.elements.find(element => element.name === PAGE_BASE && element.type === "image");
+    if (this.simple && !selected) {
+      // The Lumeo Web: three lines on how to edit, the page's colour, and (an imported page) its picture.
+      const color = el("input"); color.type = "color"; color.value = /^#[0-9a-f]{6}$/i.test(page.background) ? page.background : "#ffffff";
+      color.addEventListener("input", () => this.model.setBackground(color.value));
+      const steps = el("ol", "visual-editor__howto");
+      for (const key of ["studio.edit.howTo1", "studio.edit.howTo2", "studio.edit.howTo3"] as const) steps.append(el("li", undefined, tr(key)));
+      box.append(el("h3", "visual-editor__title", tr("studio.edit.howTo")), steps);
+      if (base) box.append(button("button button--secondary visual-editor__base-open", tr("studio.edit.editPageImage"), () => this.model.select(base.id)));
+      box.append(labelled(tr("studio.visual.background"), color));
+      const keys = el("details", "visual-editor__shortcuts-box"); keys.append(el("summary", undefined, tr("studio.edit.shortcuts")), el("p", "studio-panel__note visual-editor__shortcuts", tr("studio.visual.shortcuts")));
+      box.append(keys);
+    } else if (this.simple && selected && selected.name === PAGE_BASE && selected.type === "image") {
+      // The imported page's own picture: swapped, taken away, or freed to move; the rest of the page stays.
+      const actions = el("div", "visual-editor__base-actions");
+      actions.append(button("button button--secondary", tr("studio.edit.replacePageImage"), () => void (async () => { const id = await this.importOne(); if (id) this.model.replaceBase(id); })()),
+        button("button button--secondary", tr(selected.locked ? "studio.edit.unlockPageImage" : "studio.edit.lockPageImage"), () => this.model.update(selected.id, { locked: !selected.locked })),
+        button("button button--danger", tr("studio.edit.removePageImage"), () => { if (window.confirm(tr("studio.edit.removePageImageConfirm"))) this.model.remove(selected.id); }));
+      box.append(el("h3", "visual-editor__title", tr("studio.edit.pageImage")), el("p", "studio-panel__note", tr("studio.edit.pageImageHelp")), actions);
+    } else if (!selected) {
       const color = el("input"); color.type = "color"; color.value = /^#[0-9a-f]{6}$/i.test(page.background) ? page.background : "#ffffff";
       color.addEventListener("input", () => this.model.setBackground(color.value));
       box.append(el("h3", "visual-editor__title", tr(this.model.scope === "cover" ? "studio.visual.cover" : "studio.visual.page")), labelled(tr("studio.visual.background"), color),
@@ -375,7 +514,36 @@ export class VisualEditorView {
       eye.classList.add("visual-editor__eye"); eye.setAttribute("aria-pressed", element.hidden ? "false" : "true");
       const row = el("li", "visual-editor__layer-row"); row.append(item, eye); layers.append(row);
     });
+    if (this.simple) {
+      // Layers are there when wanted, closed by default.
+      const fold = el("details", "visual-editor__layers-box");
+      fold.append(el("summary", "visual-editor__title", `${tr("studio.visual.layers")} (${page.elements.length})`), layers);
+      this.inspector.replaceChildren(box, fold);
+      return;
+    }
     this.inspector.replaceChildren(box, el("h3", "visual-editor__title", tr("studio.visual.layers")), layers);
+  }
+
+  /** "Apagar" and the brush: what they do, the colour (automatic for "Apagar") and the size; "Concluir" goes back to selecting. */
+  private brushPanel(): HTMLElement {
+    const erase = this.pointerTool === "erase", box = el("div", "visual-editor__props visual-editor__brush");
+    box.append(el("h3", "visual-editor__title", tr(erase ? "studio.edit.erase" : "studio.edit.brush")));
+    if (erase) box.append(el("p", "studio-panel__note", tr("studio.edit.eraseHint")));
+    const color = el("input"); color.type = "color"; color.value = erase ? this.brush.eraseColor : this.brush.color;
+    color.addEventListener("input", () => { if (erase) this.brush.eraseColor = color.value; else this.brush.color = color.value; });
+    if (erase) {
+      const auto = el("input"); auto.type = "checkbox"; auto.checked = this.brush.auto; color.disabled = this.brush.auto;
+      auto.addEventListener("change", () => { this.brush.auto = auto.checked; color.disabled = auto.checked; });
+      const toggle = el("label", "studio-check"); toggle.append(auto, el("span", undefined, tr("studio.edit.eraseAuto")));
+      box.append(toggle);
+    }
+    box.append(labelled(tr("studio.edit.eraseColor"), color, "studio-field visual-editor__field"));
+    const size = el("input"); size.type = "range"; size.min = String(PAINT_SIZE_RANGE.min * 2); size.max = "200"; size.value = String(this.brush.size);
+    const shown = el("span", "visual-editor__size", String(this.brush.size));
+    size.addEventListener("input", () => { this.brush.size = Number(size.value); shown.textContent = size.value; });
+    const sizeRow = labelled(tr("studio.edit.eraseSize"), size, "studio-field visual-editor__field"); sizeRow.append(shown);
+    box.append(sizeRow, button("button button--primary visual-editor__brush-done", tr("studio.edit.eraseDone"), () => this.setTool("select")));
+    return box;
   }
 
   private properties(element: VisualElement): HTMLElement[] {
@@ -433,6 +601,10 @@ export class VisualEditorView {
       select("studio.visual.fit", element.fit, ["cover", "contain"] as const, value => tr(value === "cover" ? "studio.comic.fitCover" : "studio.comic.fitContain"), fit => update({ fit } as Partial<VisualElement>));
     }
     if (element.type === "frame") { color("studio.visual.border", element.stroke, stroke => update({ stroke } as Partial<VisualElement>)); number("studio.visual.borderWidth", element.strokeWidth, value => update({ strokeWidth: Math.max(0, Math.min(40, value)) } as Partial<VisualElement>), 0, 40); }
+    if (element.type === "paint") {
+      color("studio.edit.eraseColor", element.color, value => update({ color: value } as Partial<VisualElement>, "paint-color"));
+      number("studio.edit.eraseSize", element.size, value => update({ size: Math.max(PAINT_SIZE_RANGE.min, Math.min(PAINT_SIZE_RANGE.max, value)) } as Partial<VisualElement>), PAINT_SIZE_RANGE.min, PAINT_SIZE_RANGE.max);
+    }
     if (element.type === "shape") {
       select("studio.visual.shapeKind", element.shape, ["rect", "ellipse", "line"] as const, value => tr(`studio.visual.shape.${value}` as TranslationKey), shape => update({ shape } as Partial<VisualElement>));
       color("studio.visual.fill", element.fill, fill => update({ fill } as Partial<VisualElement>));
@@ -555,6 +727,7 @@ export class VisualEditorView {
       if (key === "x") this.model.remove(selected.id);
       return;
     }
+    if (key === "escape" && this.pointerTool !== "select") { this.setTool("select"); return; }
     if (!this.model.selection) return;
     if (key === "delete" || key === "backspace") { event.preventDefault(); this.model.remove(); return; }
     if (key === "escape") { this.model.select(null); return; }

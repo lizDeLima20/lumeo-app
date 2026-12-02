@@ -7,7 +7,7 @@ import type { StudioImageImporter } from "./StudioImageImporter";
  * its own shape with its art as the editable base (VisualDocument.importedPage), ready for balloons,
  * texts and drawings over it. Nothing leaves the device: the files are read here, in the browser.
  */
-export type PageFileKind = "pdf" | "image" | "cbz" | "cbr";
+export type PageFileKind = "pdf" | "image" | "cbz" | "cbr" | "epub";
 
 /** What a dropped or chosen file is, by its type and, failing that, by its name. */
 export function pageFileKind(file: { name: string; type: string }): PageFileKind | null {
@@ -15,12 +15,13 @@ export function pageFileKind(file: { name: string; type: string }): PageFileKind
   if (type === "application/pdf" || name.endsWith(".pdf")) return "pdf";
   if (type === "application/vnd.comicbook+zip" || type === "application/x-cbz" || name.endsWith(".cbz")) return "cbz";
   if (type === "application/vnd.comicbook-rar" || type === "application/x-cbr" || name.endsWith(".cbr")) return "cbr";
+  if (type === "application/epub+zip" || name.endsWith(".epub")) return "epub";
   if (/^image\/(png|jpeg|jpg|webp)$/.test(type) || /\.(png|jpe?g|webp)$/.test(name)) return "image";
   return null;
 }
 
 /** The file picker's filter for pages. */
-export const PAGE_FILE_ACCEPT = ".pdf,.cbz,.cbr,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp";
+export const PAGE_FILE_ACCEPT = ".pdf,.cbz,.cbr,.epub,.png,.jpg,.jpeg,.webp,application/pdf,application/epub+zip,image/png,image/jpeg,image/webp";
 
 /** One file's pages: how many, a small picture of each (for choosing), and each page whole. */
 export interface PageSource {

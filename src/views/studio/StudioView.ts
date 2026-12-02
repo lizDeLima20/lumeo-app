@@ -7,6 +7,8 @@ import type { TranslationKey } from "../../i18n/I18nManager";
 import { BaseView } from "../BaseView";
 import { button, el, shortDate, tr } from "./StudioDom";
 import type { StudioPreviewContext } from "./StudioComicPreview";
+import type { LumeoCommunity } from "../../community/LumeoCommunity";
+import { StudioUi } from "./StudioUi";
 
 export interface StudioNavigation {
   home(): void;
@@ -20,14 +22,16 @@ export interface StudioNavigation {
  */
 export class StudioView extends BaseView {
   /** The open project's editor (BookEditor or ComicEditor, loaded on demand from StudioEditors). */
-  private editor: { render(): HTMLElement; close(): Promise<void>; setPreviewContext(context: StudioPreviewContext | null): void } | null = null;
+  private editor: { render(): HTMLElement; close(): Promise<void>; setPreviewContext(context: StudioPreviewContext | null): void; setCommunity(community: (() => Promise<LumeoCommunity>) | null): void } | null = null;
   private disposed = false;
 
   /** `cloud`: "Projetos privados" in the author's Drive, where the Drive is available (null: no sync box). */
   public constructor(private readonly studio: LumeoStudio, private readonly projectId: string | null, private readonly navigation: StudioNavigation,
     private readonly cloud: StudioCloud | null = null,
     /** "Visualizar no leitor": the reader's preferences and the theme (null: no preview). */
-    private readonly preview: StudioPreviewContext | null = null) { super(); }
+    private readonly preview: StudioPreviewContext | null = null,
+    /** "Publicar" (the Lumeo Web): the signed-in account's Community. */
+    private readonly community: (() => Promise<LumeoCommunity>) | null = null) { super(); }
 
   public render(): HTMLElement {
     // BaseView.mount() unmounts before it renders: this render is the live one again.
@@ -57,6 +61,7 @@ export class StudioView extends BaseView {
       return;
     }
     this.editor.setPreviewContext(this.preview);
+    this.editor.setCommunity(StudioUi.simple ? this.community : null);
     root.classList.add("studio-view--editor");
     root.replaceChildren(this.editor.render());
   }
@@ -73,10 +78,34 @@ export class StudioView extends BaseView {
       return item;
     };
     create.append(card("comic", "💬", tr("studio.hub.comicTitle"), tr("studio.hub.comicHelp")), card("book", "✒", tr("studio.hub.bookTitle"), tr("studio.hub.bookHelp")));
+    const simple = StudioUi.simple;
+    if (simple && this.community) {
+      // A finished book or comic already on Google Drive: published by its link, no project needed.
+      const ready = button("studio-card studio-card--publish", "", () => void this.publishReady(ready));
+      ready.append(el("span", "studio-card__icon", "⇪"), el("strong", "studio-card__title", tr("studio.publish.ready")), el("span", "studio-card__help", tr("studio.publish.readyHelp")));
+      create.append(ready);
+    }
 
     const projects = el("section", "studio-projects");
-    root.replaceChildren(back, head, create, ...(this.cloud ? [this.paintCloud(this.cloud, projects)] : []), projects);
+    let cloud: HTMLElement[] = this.cloud ? [this.paintCloud(this.cloud, projects)] : [];
+    if (simple && cloud.length) {
+      // The projects' sync with Google Drive stays available, out of the way.
+      const more = el("details", "studio-more-options"); more.append(el("summary", "studio-more-options__summary", tr("studio.hub.moreOptions")), ...cloud);
+      cloud = [more];
+    }
+    root.replaceChildren(back, head, create, projects, ...cloud);
     void this.paintProjects(projects);
+  }
+
+  /** "Publicar obra pronta": the work's card and its Drive link, sent for review. */
+  private async publishReady(trigger: HTMLButtonElement): Promise<void> {
+    if (!this.community || trigger.disabled) return;
+    trigger.disabled = true;
+    try {
+      const [community, { StudioPublishDialog }] = await Promise.all([this.community(), import("./StudioPublishDialog")]);
+      await new StudioPublishDialog(community, { kind: null, title: "", source: null, formats: [] }).open();
+    } catch { /* the Community is not available: nothing opens */ }
+    finally { trigger.disabled = false; }
   }
 
   /** "Projetos no Google Drive": synced by itself when an account is connected; the button connects one. */

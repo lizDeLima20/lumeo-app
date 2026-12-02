@@ -1,7 +1,7 @@
 import { studioId } from "../domain/StudioProject";
 import type { ComicLayoutId } from "../domain/ComicProject";
 import { placeOnPage, type PagePlacement } from "./Snapping";
-import { blankPage, createElement, pageHeight, pageSize, PAGE_WIDTH, templateFrames, type ElementType, type VisualDocument, type VisualElement, type VisualPage } from "./VisualDocument";
+import { blankPage, createElement, pageHeight, pageSize, PAGE_BASE, PAGE_WIDTH, templateFrames, type ElementType, type PaintEl, type VisualDocument, type VisualElement, type VisualPage } from "./VisualDocument";
 
 /** Which pages the editor works on: the cover only, or the cover and the comic pages. */
 export type EditorScope = "cover" | "pages";
@@ -93,6 +93,21 @@ export class VisualEditorModel {
     if (typeof value.h === "number") value.h = Math.max(10, value.h as number);
     if (typeof value.opacity === "number") value.opacity = Math.max(0.05, Math.min(1, value.opacity as number));
     return value as Partial<VisualElement>;
+  }
+
+  /** A brush stroke ("Apagar" or the brush) added on top of the page, as one undo step; not selected, so the next stroke can follow. */
+  public addPaint(element: PaintEl): void {
+    this.change(() => { this.page.elements.push(element); this.selection = null; });
+  }
+
+  /**
+   * The imported page's own picture (the locked base): swapped for another picture, kept in its
+   * place and shape, or taken away (the page keeps its texts, balloons and strokes).
+   */
+  public replaceBase(imageId: string): void {
+    const base = this.page.elements.find(item => item.name === PAGE_BASE && item.type === "image");
+    if (!base || base.type !== "image") return;
+    this.change(() => { base.imageId = imageId; });
   }
 
   public remove(id: string | null = this.selection): void {

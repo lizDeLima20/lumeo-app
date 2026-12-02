@@ -117,6 +117,10 @@ describe("I18nManager", () => {
       // Importar páginas (Lumeo Web's Estúdio): "Importar páginas", "Cancelar", "Todas", "Páginas", "Página importada" are the same in Spanish.
       "studio.import.baseLayer", "studio.import.cancel", "studio.import.open", "studio.import.pageLabel", "studio.import.pages", "studio.import.progress",
       "studio.import.range", "studio.import.selectAll", "studio.import.submit", "studio.import.title",
+      // The simpler Estúdio (Lumeo Web): "Texto", "Forma", "Importar", "Publicar", "Pincelada", "Cancelar", "Capítulo {number}",
+      // "Tipo de obra", "3. Enviar" and "Desbloquear para mover" are the same in Spanish.
+      "studio.edit.text", "studio.edit.shape", "studio.edit.import", "studio.edit.publish", "studio.edit.paintLayer", "studio.edit.unlockPageImage",
+      "studio.source.cancel", "studio.bookImport.chapter", "studio.publish.kind", "studio.publish.send",
       // "Sincronizando…" is the same in Spanish.
       "studio.sync.running",
       // Moderação: "nada encontrado" is the same in Spanish.

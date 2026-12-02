@@ -153,3 +153,50 @@ Os projetos do Estúdio podem ficar também na pasta **"Projetos privados"** do 
 - **Balão de fala:** desenhado como elipse, para o leitor reconhecer e ampliar.
 
 Detalhes: [LUMEO_WEB_PARIDADE.md](LUMEO_WEB_PARIDADE.md#2-estúdio).
+
+## Estúdio simples (Lumeo Web, Etapa 10)
+
+Só no navegador, no computador e no celular (`StudioUi.simple`). O Android mantém o Estúdio como era.
+
+**Editor**
+- Barra: **Importar · Visualizar · Publicar · Mais**. O salvamento é automático; "Mais" guarda Salvar agora, Exportar PDF/EPUB/CBZ e Detalhes e capa.
+- Ferramentas com nome: **Selecionar, Texto, Balão, Imagem, Apagar, Mais**. Em "Mais" ficam Quadro, Forma, Pincel colorido e Modelo de página.
+- O painel lateral mostra três linhas de "Como editar" e a cor da página. As camadas e os atalhos ficam dobrados.
+
+**Apagar e pincel**
+- Um traço feito com o mouse ou o dedo vira um elemento `paint` (`PaintEl`): pontos relativos à caixa, cor e largura.
+- É desenhado por `drawElement`, o mesmo código das exportações, e cada traço é um passo de desfazer.
+- "Apagar" pinta com a cor que mais aparece em volta do início do traço (`BackgroundColor`): o papel, não as letras. A cor pode ser trocada à mão.
+- O traço é limitado a 2000 pontos (afinado, não cortado). Traços estragados são descartados ao ler o documento.
+
+**Página importada (PDF de IA, CBZ, CBR, EPUB, imagem)**
+- A imagem da página continua como base bloqueada. Em "Imagem da página…": **Trocar** (`replaceBase`), **Desbloquear para mover** e **Remover**. Textos, balões e traços ficam.
+
+**Importar**
+- Duas escolhas (`ImportSourceDialog`):
+  - **Do dispositivo**;
+  - **De um link do Google Drive**, arquivo ou pasta compartilhada como "qualquer pessoa com o link".
+- O link é lido com a chave pública (`PublicDriveFiles`):
+  - a chave vai só no cabeçalho `x-goog-api-key`, sem login do Google nem token;
+  - no máximo 60 arquivos por pasta e 150 MB por arquivo;
+  - cada recusa tem sua mensagem: sem chave, chave recusada, link fechado, inexistente, vazio, grande demais, sem rede.
+- O EPUB é lido no navegador (`EpubReader`, com fflate, sem DOM):
+  - no editor de HQ, as imagens das páginas na ordem de leitura (`EpubPageSource`);
+  - no editor de livros, os capítulos de texto (título do primeiro cabeçalho; sumário, scripts e estilos ficam fora);
+  - PDF, CBZ, CBR e imagens viram páginas ilustradas.
+
+**Publicar** (`StudioPublication`, lógica sem DOM, e `StudioPublishDialog`)
+1. **Sobre a obra:** título, sinopse (mínimo de 20 caracteres, exigido pela Comunidade), gênero, idioma e uso de IA. Na primeira obra, pede também o nome de autor, e o perfil é criado no envio.
+2. **Arquivo da obra:**
+   - **Enviar automaticamente para o meu Google Drive:** exporta, envia para "Lumeo — Meu Feed" (Meus Livros ou Minhas HQs) com a capa, compartilha para leitura e gera o link.
+     - Usa a permissão `drive.file`: o Lumeo só toca nos arquivos que ele mesmo cria.
+     - Aparece ativo só onde o login do Google para a web está configurado (`VITE_GOOGLE_CLIENT_ID` e a origem cadastrada no OAuth).
+   - **Já tenho o link:** o link é conferido com a chave pública.
+     - Fechado ou inexistente: é recusado.
+     - Não conferível agora (sem chave ou com a chave recusada): segue, e a moderação confere.
+     - Capa: a primeira página do próprio arquivo, pela miniatura do Drive, ou o link de uma imagem. Para uma pasta, a capa é obrigatória.
+3. **Enviar para moderação.** Nada fica público antes do moderador. Publicar de novo atualiza a mesma obra.
+
+No início do Estúdio, **Publicar obra pronta** publica um livro ou HQ que já está no Drive, pelo link. A sincronização de projetos com o Drive fica em "Mais opções".
+
+**Testes:** `tests/StudioSimpleWeb.test.ts` (unitários) e o roteiro de Chrome em `docs/LUMEO_WEB_PARIDADE.md` §5.

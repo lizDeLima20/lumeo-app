@@ -54,6 +54,16 @@ export function drawElement(ctx: CanvasRenderingContext2D, element: VisualElemen
       break;
     }
     case "balloon": drawBalloon(ctx, element); break;
+    case "paint": {
+      // Round ends and joins: a stroke over a word covers it without hard corners.
+      ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.lineWidth = element.size; ctx.strokeStyle = element.color; ctx.fillStyle = element.color;
+      const points = element.points;
+      if (points.length === 2) { ctx.beginPath(); ctx.arc(points[0]!, points[1]!, element.size / 2, 0, Math.PI * 2); ctx.fill(); break; }
+      ctx.beginPath(); ctx.moveTo(points[0]!, points[1]!);
+      for (let index = 2; index + 1 < points.length; index += 2) ctx.lineTo(points[index]!, points[index + 1]!);
+      ctx.stroke();
+      break;
+    }
     case "shape": {
       ctx.lineWidth = element.strokeWidth; ctx.strokeStyle = element.stroke; ctx.fillStyle = element.fill;
       ctx.beginPath();

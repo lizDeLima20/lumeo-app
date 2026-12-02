@@ -4,6 +4,7 @@ import { SCREENS_PT } from "./screens";
 import { STUDIO_PT } from "./studio";
 import { COMMUNITY_PT } from "./community";
 import { WEB_PT } from "./web";
+import { STUDIO_WEB_PT } from "./studioWeb";
 
 /**
  * Base catalogue for the interface. Content from user books is deliberately
@@ -17,6 +18,7 @@ export const PT_BR = {
   ...STUDIO_PT,
   ...COMMUNITY_PT,
   ...WEB_PT,
+  ...STUDIO_WEB_PT,
   "reader.back": "Voltar para biblioteca", "reader.pagePicker": "Ir para uma página", "reader.settings": "Configurações de leitura",
   "reader.navigation": "Abrir sumário, busca e mapa", "reader.notebook": "Abrir Caderno", "reader.bookmark": "Marcar posição",
   "reader.study": "Abrir marcações", "reader.previousPage": "Página anterior", "reader.nextPage": "Próxima página", "reader.previousSpread": "Página dupla anterior", "reader.nextSpread": "Próxima página dupla",

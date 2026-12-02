@@ -4,6 +4,8 @@ import { VisualEditorModel } from "../../studio/visual/VisualEditorModel";
 import { StudioEditor } from "./StudioEditor";
 import { button, el, labelled, tr } from "./StudioDom";
 import { VisualEditorView } from "./visual/VisualEditorView";
+import { StudioUi } from "./StudioUi";
+import { pageFileKind } from "../../studio/media/StudioPageImporter";
 
 /**
  * Editor de livros, in two ways the author switches between:
@@ -17,6 +19,8 @@ export class BookEditor extends StudioEditor<BookProject> {
   private currentId: string;
   private mode: "text" | "pages" = "text";
   private view: VisualEditorView | null = null;
+  /** The illustrated pages' editor once it is on screen (importing waits for it). */
+  private viewReady: Promise<VisualEditorView | null> = Promise.resolve(null);
 
   public constructor(project: BookProject, studio: LumeoStudio, onBack: () => void) {
     super(project, studio, onBack);
@@ -24,6 +28,48 @@ export class BookEditor extends StudioEditor<BookProject> {
   }
 
   protected className(): string { return "studio-book-editor"; }
+
+  /**
+   * "Importar" (the Lumeo Web): from the device or a Google Drive link. An EPUB comes in as text
+   * chapters; PDF, CBZ, CBR and pictures as illustrated pages, editable like a comic's pages.
+   */
+  protected override barActions(): HTMLElement[] {
+    if (!StudioUi.simple) return [];
+    const item = button("button button--secondary studio-editor__import", tr("studio.edit.import"), () => void (async () => {
+      const { ImportSourceDialog } = await import("./ImportSourceDialog");
+      const files = await new ImportSourceDialog("book").open();
+      if (!files.length) return;
+      const epubs = files.filter(file => pageFileKind(file) === "epub"), pages = files.filter(file => pageFileKind(file) !== "epub");
+      if (epubs.length) await this.importChapters(epubs);
+      if (pages.length) {
+        if (this.mode !== "pages") { this.mode = "pages"; this.paintBody(); }
+        const view = await this.viewReady;
+        await view?.importFiles(pages);
+      }
+    })());
+    item.title = tr("studio.edit.importHint");
+    return [item];
+  }
+
+  /** The EPUBs' chapters added after the book's own (a still-empty first chapter is used, not left blank). */
+  private async importChapters(files: readonly File[]): Promise<void> {
+    const { EpubReader } = await import("../../studio/media/EpubReader");
+    let added = 0;
+    for (const file of files) {
+      try {
+        for (const chapter of (await EpubReader.open(file)).chapters()) {
+          const first = this.project.chapterAt(0);
+          const target = this.project.chapters.length === 1 && !first.title.trim() && !first.body.trim() ? first : this.project.addChapter();
+          added++;
+          this.project.editChapter(target.id, { title: (chapter.title || tr("studio.bookImport.chapter", { number: this.project.chapters.indexOf(target) + 1 })).slice(0, 300), body: chapter.body });
+          if (added === 1) this.currentId = target.id;
+        }
+      } catch { /* the next file is still read */ }
+    }
+    if (added) { this.changed(); this.mode = "text"; this.paintBody(); }
+    // An EPUB that could not be read, or one with no text at all, says so.
+    this.notify(added ? tr("studio.bookImport.done", { count: added }) : tr("studio.bookImport.failed"));
+  }
 
   protected paintBody(): void {
     this.closeVisual();
@@ -41,11 +87,12 @@ export class BookEditor extends StudioEditor<BookProject> {
 
   private paintPages(content: HTMLElement): void {
     content.replaceChildren(el("p", "studio-panel__note", tr("studio.book.pagesHelp")), el("p", "studio-panel__note", tr("studio.visual.loading")));
-    void this.visualDocument().then(document => {
-      if (this.mode !== "pages" || !content.isConnected) return;
+    this.viewReady = this.visualDocument().then(document => {
+      if (this.mode !== "pages" || !content.isConnected) return null;
       const model = new VisualEditorModel(document, "pages");
       this.view = new VisualEditorView(model, this.studio, () => this.visualChanged(model.document));
       content.replaceChildren(el("p", "studio-panel__note", tr("studio.book.pagesHelp")), this.view.render());
+      return this.view;
     });
   }
 

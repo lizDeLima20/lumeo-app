@@ -307,7 +307,9 @@ export class App {
     this.router.register("community-moderation", () => lazy(async () => new (await screens()).ModerationView(await this.community(), community)));
     this.router.register("studio", (params) => new StudioView(this.studio(), params.get("project"),
       { home: () => this.router.navigate("home"), open: id => this.router.navigate("studio", id ? { project: id } : {}) }, this.studioCloud(),
-      { settings: this.readerManager.settings, theme: () => this.state.settings.theme }));
+      { settings: this.readerManager.settings, theme: () => this.state.settings.theme },
+      // "Publicar" in the Estúdio (the Lumeo Web only; the Android app keeps its Estúdio as it is).
+      Capacitor.isNativePlatform() ? null : () => this.community()));
     this.router.register("audiobooks", () => new AudiobooksView({
       sources: new GoogleDriveLibraryRepository(new ExternalLibraryStorage(this.database), this.state.currentUser?.id ?? "personal"), service: new PersonalDriveLibraryService(new GoogleDriveLibraryService()), player: this.audiobookPlayer,
       onAdd: () => this.router.navigate("explore", { addLink: "1" }), progress: this.audiobookProgress, covers: this.audioCovers(),

@@ -184,3 +184,31 @@ O leitor recebeu só parâmetros **opcionais** (`ComicReaderOptions`: `preview`,
   - Explorar mostra a tela do Android;
   - "Mais" → "Adicionar link do Drive" abre o formulário;
   - ao ler a pasta pública, o Google recusa a chave atual no navegador (§3.1).
+
+## 5. Estúdio simples (Etapa 10)
+
+Detalhes em `docs/STUDIO.md` ("Estúdio simples"). Teste em Chrome real (sem tela), servidor de desenvolvimento e as respostas do Google Drive simuladas no navegador:
+
+| Passo | Resultado |
+| --- | --- |
+| Início do Estúdio | Editor de HQs, Editor de livros, **Publicar obra pronta** |
+| Barra do editor | Importar · Visualizar · Publicar · Mais |
+| Ferramentas | Selecionar · Texto · Balão · Imagem · Apagar · Mais |
+| PDF do dispositivo | 3 páginas no editor |
+| Apagar | um traço cobre o texto da página com a cor do fundo; desfazer e refazer funcionam |
+| Imagem da página | trocar, desbloquear e remover; desfazer devolve |
+| Link do Drive (pasta com PDF e .txt) | só o PDF entra: 3 páginas |
+| Chave recusada pelo Google | mensagem própria, sugerindo "Do dispositivo" |
+| Publicar | envio automático desativado, com o motivo (falta o login do Google na web) |
+| Publicar pelo link | nome de autor pedido na primeira obra; link fechado é recusado; link aberto vai para moderação |
+| Livro + EPUB | 3 capítulos com título |
+| HQ + EPUB | 2 páginas, cada uma com sua proporção |
+| Chave do Drive | sempre no cabeçalho, nunca na URL, sem login do Google |
+
+**Layout:** 4 idiomas × celular (390 px) e notebook (1280 px), com o início, o editor, Importar e Publicar: sem rolagem lateral e sem erros no console.
+
+**Regressão:** 1972 de 1979 testes passam. As 7 falhas também ocorrem no commit publicado `639a550`, sem as mudanças desta etapa:
+- capas do catálogo;
+- arquivo NOTICE do modelo, que só existe na pasta principal;
+- pacote da política, que só existe na pasta principal;
+- 4 da fila de moderação, que parecem depender da data.

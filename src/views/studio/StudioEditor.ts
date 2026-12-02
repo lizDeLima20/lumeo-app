@@ -7,6 +7,8 @@ import type { VisualDocument } from "../../studio/visual/VisualDocument";
 import { VisualEditorModel } from "../../studio/visual/VisualEditorModel";
 import { VisualEditorView } from "./visual/VisualEditorView";
 import type { StudioComicPreview, StudioPreviewContext } from "./StudioComicPreview";
+import type { LumeoCommunity } from "../../community/LumeoCommunity";
+import { StudioUi } from "./StudioUi";
 
 const THEME_KEYS: Readonly<Record<StudioCoverTheme, "studio.cover.theme.night" | "studio.cover.theme.sunset" | "studio.cover.theme.forest" | "studio.cover.theme.paper">> = {
   night: "studio.cover.theme.night", sunset: "studio.cover.theme.sunset", forest: "studio.cover.theme.forest", paper: "studio.cover.theme.paper",
@@ -43,6 +45,11 @@ export abstract class StudioEditor<P extends StudioProject> {
   private preview: StudioComicPreview | null = null;
   private exportStatus = el("p", "studio-editor__export-status");
   public setPreviewContext(context: StudioPreviewContext | null): void { this.previewContext = context; }
+  /** "Publicar": the signed-in account's Community (null: no Publicar button). */
+  private community: (() => Promise<LumeoCommunity>) | null = null;
+  public setCommunity(community: (() => Promise<LumeoCommunity>) | null): void { this.community = community; }
+  /** A short message under the bar (an import's result, an export's progress). */
+  protected notify(text: string): void { this.exportStatus.textContent = text; }
 
   /** The subclass's own buttons for the bar (the comic's "Importar páginas"). */
   protected barActions(): HTMLElement[] { return []; }
@@ -63,6 +70,27 @@ export abstract class StudioEditor<P extends StudioProject> {
     title.addEventListener("input", () => { const before = this.project.title; this.project.rename(title.value); this.syncCoverText("title", before, this.project.title); this.changed(); this.coverChanged(); });
     const back = button("link-button studio-editor__back", tr("studio.project.back"), this.onBack);
     const actions = el("div", "studio-editor__actions"); actions.setAttribute("role", "toolbar"); actions.setAttribute("aria-label", tr("studio.editor.actions"));
+    if (StudioUi.simple) {
+      // The Lumeo Web: four plain actions; saving is automatic, the rest is under "Mais".
+      root.classList.add("studio-editor--simple");
+      actions.append(...this.barActions());
+      if (this.previewable()) {
+        const view = button("button button--secondary studio-editor__preview", tr("studio.preview.open"), () => void this.openPreview(view));
+        view.title = tr("studio.preview.hint"); actions.append(view);
+      }
+      if (this.community) {
+        const publish = button("button button--primary studio-editor__publish", tr("studio.edit.publish"), () => void this.openPublish(publish));
+        publish.title = tr("studio.edit.publishHint"); actions.append(publish);
+      }
+      actions.append(this.moreMenu());
+      const head = el("div", "studio-editor__head"); head.append(back, title, this.status);
+      this.exportStatus.setAttribute("role", "status");
+      bar.append(head, actions, this.exportStatus);
+      this.paintBody();
+      window.addEventListener("lumeo:studio-save", this.saveNow);
+      root.append(bar, this.body);
+      return root;
+    }
     const save = button("button button--secondary studio-editor__save", tr("studio.editor.save"), () => void this.flush().then(() => { this.status.textContent = tr("studio.project.saved"); }));
     save.title = tr("studio.editor.saveHint");
     actions.append(...this.barActions(), save);
@@ -252,6 +280,61 @@ export abstract class StudioEditor<P extends StudioProject> {
     })(), delay);
   }
 
+  /** "Publicar": the work's card, its file (sent to the author's Drive, or a link) and moderation. */
+  private async openPublish(trigger: HTMLButtonElement): Promise<void> {
+    if (!this.community || trigger.disabled) return;
+    trigger.disabled = true;
+    try {
+      const [community, { StudioPublishDialog }] = await Promise.all([this.community(), import("./StudioPublishDialog")]);
+      await this.flush();
+      const project = this.project;
+      await new StudioPublishDialog(community, {
+        // The automatic "HQ sem título" is not a title: the author writes the real one.
+        kind: project.kind, title: this.untouchedTitle() ? "" : project.title.trim(), formats: exportFormats(project),
+        source: {
+          projectId: project.id,
+          export: async (format, onProgress) => { await this.flush(); return this.studio.exporter().export(project, format, onProgress); },
+          cover: () => this.studio.exporter().cover(project),
+        },
+      }).open();
+    } catch { this.exportStatus.textContent = tr("studio.publish.unavailable"); }
+    finally { trigger.disabled = false; trigger.focus(); }
+  }
+
+  /** "Mais" (the Lumeo Web): save now, export in each format, the work's details and cover. */
+  private moreMenu(): HTMLElement {
+    const menu = el("details", "studio-menu studio-more");
+    const summary = el("summary", "button button--secondary studio-menu__button", tr("studio.edit.more"));
+    summary.setAttribute("aria-label", tr("studio.edit.menu"));
+    const list = el("div", "studio-menu__list"); list.setAttribute("role", "menu");
+    const item = (text: string, run: () => void): HTMLButtonElement => { const entry = button("studio-menu__item", text, () => { menu.open = false; run(); }); entry.setAttribute("role", "menuitem"); return entry; };
+    list.append(item(tr("studio.edit.saveNow"), () => void this.flush().then(() => { this.status.textContent = tr("studio.project.saved"); })));
+    const buttons: HTMLButtonElement[] = [];
+    exportFormats(this.project).forEach(format => {
+      const entry = item(tr("studio.export.as", { format: format.toUpperCase() }), () => void this.exportAs(format, buttons));
+      entry.dataset.format = format; buttons.push(entry); list.append(entry);
+    });
+    list.append(item(tr("studio.editor.details"), () => this.openDetails()));
+    this.outsideClick = event => { if (menu.open && !menu.contains(event.target as Node)) menu.open = false; };
+    document.addEventListener("click", this.outsideClick);
+    menu.addEventListener("keydown", event => { if (event.key === "Escape" && menu.open) { menu.open = false; summary.focus(); event.stopPropagation(); } });
+    menu.append(summary, list);
+    return menu;
+  }
+
+  /** Exports the work in a format and saves the file on the device. */
+  private async exportAs(format: StudioExportFormat, buttons: readonly HTMLButtonElement[]): Promise<void> {
+    buttons.forEach(item => { item.disabled = true; });
+    this.exportStatus.textContent = tr("studio.export.working");
+    try {
+      await this.flush();
+      const file = await this.studio.exporter().export(this.project, format, (done, total) => { this.exportStatus.textContent = tr("studio.export.progress", { done, total }); });
+      const outcome = await new StudioFileSaver().save(file);
+      this.exportStatus.textContent = outcome === "failed" ? tr("studio.export.failed") : tr("studio.export.done", { name: file.name });
+    } catch { this.exportStatus.textContent = tr("studio.export.failed"); }
+    finally { buttons.forEach(item => { item.disabled = false; }); }
+  }
+
   /** "Exportar": a small menu with the formats of this kind of work (PDF, EPUB, CBZ); the file is saved on the device. */
   private outsideClick: ((event: MouseEvent) => void) | null = null;
   private exportMenu(): HTMLElement {
@@ -282,6 +365,12 @@ export abstract class StudioEditor<P extends StudioProject> {
     menu.addEventListener("keydown", event => { if (event.key === "Escape" && menu.open) { menu.open = false; summary.focus(); event.stopPropagation(); } });
     menu.append(summary, list);
     return menu;
+  }
+
+  /** Still the automatic name ("HQ sem título", "Livro sem título"). */
+  private untouchedTitle(): boolean {
+    const title = this.project.title.trim();
+    return !title || title === tr(this.project.kind === "comic" ? "studio.project.untitledComic" : "studio.project.untitledBook");
   }
 
   /** Nothing written and still the "untitled" name: a project opened by mistake. One that was only named is kept. */

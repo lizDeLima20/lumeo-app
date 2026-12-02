@@ -1,6 +1,7 @@
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { ComicArchiveSource } from "../../reader/comic/ComicArchiveSource";
+import { EpubReader } from "./EpubReader";
 import { StudioImageImporter } from "./StudioImageImporter";
 import { pageFileKind, PageSourceList, type PageSource } from "./StudioPageImporter";
 
@@ -19,6 +20,7 @@ export async function openPageSources(files: readonly File[]): Promise<{ source:
       try {
         if (kind === "pdf") sources.push(await PdfPageSource.open(file));
         else if (kind === "cbz" || kind === "cbr") sources.push(await ArchivePageSource.open(file, kind));
+        else if (kind === "epub") { const epub = await EpubPageSource.open(file); if (epub.count) sources.push(epub); else skipped.push(file.name); }
         else skipped.push(file.name);
       } catch { skipped.push(file.name); }
     }
@@ -106,4 +108,19 @@ export class ArchivePageSource implements PageSource {
   public async preview(index: number, maxSide: number): Promise<Blob> { return shrinkPicture(await this.archive.image(index + 1), maxSide); }
   public full(index: number): Promise<Blob> { return this.archive.image(index + 1); }
   public close(): Promise<void> { return this.archive.close(); }
+}
+
+/** An EPUB's pictures, page by page in reading order (a comic or picture book in EPUB): one page each. */
+export class EpubPageSource implements PageSource {
+  private constructor(public readonly name: string, private readonly pictures: readonly Blob[]) {}
+
+  public static async open(file: File): Promise<EpubPageSource> {
+    const reader = await EpubReader.open(file);
+    return new EpubPageSource(file.name, reader.pictures().map(picture => new Blob([picture.bytes as BlobPart], { type: picture.type })));
+  }
+
+  public get count(): number { return this.pictures.length; }
+  public preview(index: number, maxSide: number): Promise<Blob> { return shrinkPicture(this.pictures[index]!, maxSide); }
+  public async full(index: number): Promise<Blob> { return this.pictures[index]!; }
+  public async close(): Promise<void> { /* nothing held but the pictures, released with this source */ }
 }

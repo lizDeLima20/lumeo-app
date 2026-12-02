@@ -2,6 +2,7 @@ import type { TranslationCatalog } from "./pt-BR";
 import { STUDIO_PT_PT } from "./studio";
 import { COMMUNITY_PT_PT } from "./community";
 import { WEB_PT_PT } from "./web";
+import { STUDIO_WEB_PT_PT } from "./studioWeb";
 
 /**
  * European Portuguese. Same keys, parameters and plural forms as the base catalogue (pt-BR), with
@@ -11,6 +12,7 @@ export const PT_PT: TranslationCatalog = {
   ...STUDIO_PT_PT,
   ...COMMUNITY_PT_PT,
   ...WEB_PT_PT,
+  ...STUDIO_WEB_PT_PT,
   "google.title": "Google Drive",
   "google.subtitle": "Bibliotecas do Google Drive",
   "google.device": "Do dispositivo",

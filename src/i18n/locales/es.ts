@@ -4,6 +4,7 @@ import { SCREENS_ES } from "./screens";
 import { STUDIO_ES } from "./studio";
 import { COMMUNITY_ES } from "./community";
 import { WEB_ES } from "./web";
+import { STUDIO_WEB_ES } from "./studioWeb";
 
 /** Neutral Spanish base copy. Remaining screen-by-screen copy is translated in Prompt 11B. */
 export const ES: TranslationCatalog = {
@@ -13,6 +14,7 @@ export const ES: TranslationCatalog = {
   ...STUDIO_ES,
   ...COMMUNITY_ES,
   ...WEB_ES,
+  ...STUDIO_WEB_ES,
   "ui.catalog.sources.title": "Fuentes del catálogo",
   "ui.catalog.sources.help": "Cada género es una carpeta de Google Drive con books/, covers/ y catalog.json. Indica el nombre y el enlace de la carpeta: los libros, portadas y sinopsis se leen del catalog.json.",
   "ui.catalog.sources.add": "+ Añadir género",

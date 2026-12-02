@@ -25,7 +25,13 @@ export interface FrameEl extends Base { type: "frame"; imageId: string | null; f
 export type BalloonStyle = ComicBalloonKind | "shout";
 export interface BalloonEl extends Base { type: "balloon"; style: BalloonStyle; text: string; speaker: string; tail: { x: number; y: number } | null; textStyle: TextStyle }
 export interface ShapeEl extends Base { type: "shape"; shape: "rect" | "ellipse" | "line"; fill: string; stroke: string; strokeWidth: number }
-export type VisualElement = TextEl | ImageEl | FrameEl | BalloonEl | ShapeEl;
+/**
+ * A brush stroke over the page: the "Apagar" tool paints over what should disappear (a word, a
+ * stain, a part of an imported page) in the colour around it, and the brush paints in any colour.
+ * `points`: x,y pairs in the element's own box (page units); `size`: the brush's width.
+ */
+export interface PaintEl extends Base { type: "paint"; color: string; size: number; points: number[] }
+export type VisualElement = TextEl | ImageEl | FrameEl | BalloonEl | ShapeEl | PaintEl;
 export type ElementType = VisualElement["type"];
 
 /** `height`: a page brought in from outside (a PDF page, a scan, a CBZ page) keeps its own shape - same
@@ -88,6 +94,8 @@ export function createElement(type: ElementType, at: { x: number; y: number } = 
     case "frame": return { ...base(700, 450), type, imageId, fit: "cover", stroke: "#111111", strokeWidth: 6, fill: "#f4f2ee" };
     case "balloon": return { ...base(440, 260), type, style: "speech", text: "", speaker: "", tail: { x: 0.3, y: 1.35 }, textStyle: { ...BALLOON_TEXT } };
     case "shape": return { ...base(300, 300), type, shape: "rect", fill: "#e9e4ff", stroke: "#5946b2", strokeWidth: 4 };
+    // A stroke is drawn with the pointer ("Apagar", the brush); made here only as a dot.
+    case "paint": return paintElement([at.x, at.y], "#ffffff", 40)!;
   }
 }
 
@@ -159,13 +167,46 @@ export function visualImageIds(document: VisualDocument): string[] {
 /** A page is blank when it has no element at all. */
 export function pageIsBlank(page: VisualPage): boolean { return page.elements.length === 0; }
 
+/** The most points one stroke keeps (a long stroke is thinned, not cut): a page stays light to save and draw. */
+export const PAINT_MAX_POINTS = 2000;
+export const PAINT_SIZE_RANGE = { min: 2, max: 400 } as const;
+
+/**
+ * A stroke from the points the pointer went through (page units): its box is the points' bounds
+ * plus half the brush, and the points are kept relative to that box. Null: nothing to paint.
+ */
+export function paintElement(pagePoints: readonly number[], color: string, size: number): PaintEl | null {
+  const count = Math.floor(pagePoints.length / 2);
+  if (count < 1 || !pagePoints.slice(0, count * 2).every(Number.isFinite)) return null;
+  const width = Math.max(PAINT_SIZE_RANGE.min, Math.min(PAINT_SIZE_RANGE.max, size));
+  const step = Math.max(1, Math.ceil(count / PAINT_MAX_POINTS));
+  const kept: number[] = [];
+  for (let index = 0; index < count; index += step) kept.push(pagePoints[index * 2]!, pagePoints[index * 2 + 1]!);
+  if (step > 1) kept.push(pagePoints[(count - 1) * 2]!, pagePoints[(count - 1) * 2 + 1]!);
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (let index = 0; index < kept.length; index += 2) { minX = Math.min(minX, kept[index]!); maxX = Math.max(maxX, kept[index]!); minY = Math.min(minY, kept[index + 1]!); maxY = Math.max(maxY, kept[index + 1]!); }
+  const half = width / 2, x = minX - half, y = minY - half;
+  const round = (value: number): number => Math.round(value * 10) / 10;
+  return { id: studioId(), type: "paint", color: /^#[0-9a-f]{6}$/i.test(color) ? color : "#ffffff", size: width, x: round(x), y: round(y),
+    w: Math.max(10, round(maxX - minX + width)), h: Math.max(10, round(maxY - minY + width)), rotation: 0, opacity: 1,
+    points: kept.map((value, index) => round(value - (index % 2 === 0 ? x : y))) };
+}
+
+/** A stored stroke, checked: points as numbers, within the limits (null: not a stroke worth keeping). */
+function readPaint(element: PaintEl): PaintEl | null {
+  if (!Array.isArray(element.points) || element.points.length < 2 || element.points.length > PAINT_MAX_POINTS * 2 + 2 || !element.points.every(value => typeof value === "number" && Number.isFinite(value))) return null;
+  if (typeof element.size !== "number" || !Number.isFinite(element.size)) return null;
+  return { ...element, size: Math.max(PAINT_SIZE_RANGE.min, Math.min(PAINT_SIZE_RANGE.max, element.size)), color: /^#[0-9a-f]{6}$/i.test(element.color) ? element.color : "#ffffff" };
+}
+
 /** The document read back from storage, whatever was really there (null: not a visual document). */
 export function readVisualDocument(value: unknown): VisualDocument | null {
   const doc = value as VisualDocument | null;
   if (!doc || doc.schema !== 2 || typeof doc.projectId !== "string" || !doc.cover || !Array.isArray(doc.pages)) return null;
   const page = (item: VisualPage): VisualPage => {
     const value: VisualPage = { id: typeof item?.id === "string" ? item.id : studioId(), background: typeof item?.background === "string" ? item.background : "#ffffff",
-      elements: Array.isArray(item?.elements) ? item.elements.filter(element => element && typeof element.id === "string" && ["text", "image", "frame", "balloon", "shape"].includes(element.type)) : [] };
+      elements: Array.isArray(item?.elements) ? item.elements.filter(element => element && typeof element.id === "string" && ["text", "image", "frame", "balloon", "shape", "paint"].includes(element.type))
+        .flatMap((element): VisualElement[] => { if (element.type !== "paint") return [element]; const paint = readPaint(element); return paint ? [paint] : []; }) : [] };
     // Only a height within the limits is kept; anything else is the Estúdio's 2:3 page.
     if (item && pageHeight(item) !== PAGE_HEIGHT) value.height = pageHeight(item);
     return value;
