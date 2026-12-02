@@ -32,7 +32,8 @@ export class SettingsView extends BaseView {
       button.type = "button"; button.append(this.createElement("span", "theme-choice__icon", icon), this.createElement("strong", undefined, label));
       button.addEventListener("click", () => { this.onThemeChange(theme); choices.querySelectorAll(".theme-choice").forEach((item) => item.classList.toggle("theme-choice--active", item === button)); }); choices.append(button);
     }); card.append(choices); section.append(card, this.installCard(), this.languageCard(), this.storageCard());
-    if (this.oneDrive) { this.externalPanel = new ExternalLibrariesPanel(this.oneDrive.connections, undefined, this.oneDrive.open); section.append(this.externalPanel.render()); }
+    // OneDrive only where this build has it set up: otherwise its buttons could do nothing.
+    if (this.oneDrive && this.oneDrive.connections.config.enabled) { this.externalPanel = new ExternalLibrariesPanel(this.oneDrive.connections, undefined, this.oneDrive.open); section.append(this.externalPanel.render()); }
     if (this.onAccountDeletion) section.append(accountDeletionPanel(this.onAccountDeletion));
     return section;
   }

@@ -1,0 +1,94 @@
+/* Lumeo Web on wide screens: the whole width and height of the window, no narrow column in the middle.
+   Only in the browser (main.ts sets data-platform="web"); the Android app, tablets included, keeps its
+   own layout. Phones and small tablets keep the app's mobile layout (bottom bar). */
+:root[data-platform="web"] { --web-gutter: clamp(1rem, 2.4vw, 3rem); }
+
+/* Premium's web button is a link to the app on Google Play: it looks and reads as a button. */
+a.premium-plan__buy { display: flex; align-items: center; justify-content: center; text-align: center; text-decoration: none; }
+
+/* "Adicionar link" (Google Drive): on the bar next to "Adicionar livro", and at the top of Explorar. */
+.nav-link--add-link { border: 1.5px solid var(--color-primary); border-radius: .7rem; color: var(--color-primary); font-weight: 700; }
+.nav-link--add-link::before { content: "+ "; }
+.personal-drive-library__eyebrow--web { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
+.personal-drive-library__add-link { min-height: 2.75rem; padding-inline: 1.2rem; }
+.personal-drive-library__add-link::before { content: "+ "; }
+
+/* Explorar (Google Drive): the choice (Livros/Quadrinhos) leaves when a shelf opens. */
+:root[data-platform="web"] .personal-drive-library__welcome[hidden] { display: none; }
+
+/* The bar's "Mais" menu (Premium, Compartilhar, Configurações, Sair). */
+.header-more { position: relative; }
+.header-more > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: .3rem; }
+.header-more > summary::-webkit-details-marker { display: none; }
+.header-more > summary::after { content: "▾"; font-size: .75em; }
+.header-more__list { position: absolute; right: 0; top: calc(100% + .45rem); z-index: 60; display: grid; gap: .15rem; min-width: 14rem; padding: .4rem; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); box-shadow: 0 .9rem 2rem rgba(20, 16, 40, .2); }
+.header-more__item { display: flex; align-items: center; gap: .6rem; min-height: 2.6rem; padding: .4rem .75rem; border: 0; border-radius: .55rem; color: var(--color-text); background: transparent; font: inherit; font-weight: 650; text-align: left; white-space: nowrap; cursor: pointer; }
+.header-more__item:hover, .header-more__item:focus-visible { background: var(--color-primary-soft); }
+.header-more__icon { display: inline-grid; width: 1.3rem; place-items: center; color: var(--color-primary); }
+
+@media (min-width: 64rem) {
+  /* The bar spans the window: the brand at the left edge, the places and "Mais" at the right. */
+  :root[data-platform="web"] .header__inner { max-width: none; padding-inline: var(--web-gutter); }
+  :root[data-platform="web"] .header__nav--desktop { overflow: visible; gap: .25rem; }
+  :root[data-platform="web"] .header__nav--desktop .nav-link { padding-inline: .7rem; }
+
+  /* Pages use the width of the window, with the same margin as the bar. */
+  :root[data-platform="web"] .page-shell:not(.personal-drive-library) { width: calc(100% - 2 * var(--web-gutter)); max-width: none; }
+  :root[data-platform="web"] .personal-drive-library:not(:has(.personal-drive-library__welcome:not([hidden]))) { width: calc(100% - 2 * var(--web-gutter)); max-width: none; }
+  /* Its search bar spans the page as on the phone, inside the page margin (not cut at the edge). */
+  :root[data-platform="web"] .personal-drive-library .catalog__controls { width: auto; margin-inline: 0; padding-inline: 0; }
+
+  /* Início: the words and actions on one side, the book on the other. */
+  :root[data-platform="web"] .home-view { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); grid-template-areas: "copy stage" "actions stage" "community stage"; align-content: center; justify-items: start; column-gap: clamp(2rem, 5vw, 6rem); padding: 3rem var(--web-gutter) 4rem; text-align: left; }
+  :root[data-platform="web"] .home-view::before { right: 8%; left: auto; width: 46rem; height: 46rem; }
+  :root[data-platform="web"] .home-copy { grid-area: copy; max-width: 44rem; align-self: end; }
+  :root[data-platform="web"] .home-view .book-stage { grid-area: stage; justify-self: center; align-self: center; transform: scale(1.18); }
+  :root[data-platform="web"] .home-actions { grid-area: actions; justify-content: flex-start; }
+  :root[data-platform="web"] .home-community { grid-area: community; width: min(100%, 34rem); align-self: start; }
+
+  /* Audiolivros: the player on the left (it stays in view), the collections on the right. */
+  :root[data-platform="web"] .audiobooks-view { width: calc(100% - 2 * var(--web-gutter)); max-width: none; grid-template-columns: minmax(22rem, 30rem) minmax(0, 1fr); align-items: start; justify-items: stretch; column-gap: clamp(1.5rem, 3vw, 3.5rem); margin: 1.5rem auto 4rem; padding-inline: 0; text-align: left; }
+  :root[data-platform="web"] .audiobooks-view > .audiobooks-view__top { grid-column: 1 / -1; }
+  :root[data-platform="web"] .audiobooks-view > .audiobook-main-player { grid-column: 1; grid-row: 2 / span 3; position: sticky; top: 5.5rem; }
+  :root[data-platform="web"] .audiobooks-empty { text-align: left; justify-items: start; }
+  :root[data-platform="web"] .audiobooks-empty .audiobooks-empty__copy { max-width: 46rem; margin-inline: 0; }
+  :root[data-platform="web"] .audiobooks-view > :not(.audiobooks-view__top):not(.audiobook-main-player):not(.audiobook-miniplayer):not(.audiobook-full-player) { grid-column: 2; min-width: 0; }
+
+  /* Comunidade, Estúdio (início) and Premium: the width of the window. */
+  :root[data-platform="web"] .community-view { width: calc(100% - 2 * var(--web-gutter)); max-width: none; padding-inline: 0; }
+  :root[data-platform="web"] .studio-view:not(.studio-view--editor) { width: calc(100% - 2 * var(--web-gutter)); max-width: none; padding-inline: 0; }
+  :root[data-platform="web"] .studio-view__create { grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); }
+  :root[data-platform="web"] .studio-projects__list { grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); }
+  :root[data-platform="web"] .studio-view .studio-card { min-height: 9rem; padding: 1.4rem; }
+  :root[data-platform="web"] .premium-view { max-width: none; grid-template-columns: minmax(0, 1fr); }
+  :root[data-platform="web"] .premium-view__plans { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 1.5rem; }
+  :root[data-platform="web"] .premium-view__actions { display: flex; flex-wrap: wrap; gap: .75rem; }
+  :root[data-platform="web"] .premium-view__actions .button { width: auto; min-width: 14rem; }
+
+  /* Configurações: the cards side by side, as many columns as fit. */
+  :root[data-platform="web"] .settings { grid-template-columns: repeat(auto-fill, minmax(26rem, 1fr)); align-items: start; column-gap: 1.25rem; }
+  :root[data-platform="web"] .settings > .eyebrow, :root[data-platform="web"] .settings > .page-title { grid-column: 1 / -1; }
+  :root[data-platform="web"] .settings > .settings-card { margin-top: 0; }
+  :root[data-platform="web"] .settings > :not(.eyebrow):not(.page-title):not(.settings-card) { grid-column: 1 / -1; }
+
+  /* Adicionar livro: the sources across, then the fields two by two (title | author, genre | new genre…). */
+  :root[data-platform="web"] .import-page { max-width: none; }
+  :root[data-platform="web"] .import-card { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: clamp(1rem, 2vw, 2rem); align-items: end; }
+  :root[data-platform="web"] .import-card > * { grid-column: 1 / -1; }
+  :root[data-platform="web"] .import-card > .field:not(:has(input[type="file"])), :root[data-platform="web"] .import-card > .inline-form { grid-column: auto; }
+  :root[data-platform="web"] .import-card > .form-actions { justify-content: flex-start; }
+}
+
+/* A narrow computer or a tablet held sideways (1024-1279 px): the bar tightens, and "Início" leaves it (the
+   Lumeo logo goes home), so every place still fits without the page scrolling sideways. */
+@media (min-width: 64rem) and (max-width: 79.99rem) {
+  :root[data-platform="web"] .header__inner { gap: .5rem; padding-inline: 1rem; }
+  :root[data-platform="web"] .header__nav--desktop { gap: .1rem; }
+  :root[data-platform="web"] .header__nav--desktop .nav-link { padding-inline: .45rem; font-size: .86rem; }
+  :root[data-platform="web"] .header__nav--desktop .nav-link--home { display: none; }
+}
+
+/* Large screens (Full HD and up): a little more room inside the cards and bigger page titles. */
+@media (min-width: 110rem) {
+  :root[data-platform="web"] .page-title { font-size: clamp(2.6rem, 3vw, 3.8rem); }
+}

@@ -1,3 +1,4 @@
+import { Capacitor } from "@capacitor/core";
 import type { AppState } from "../core/AppState";
 import { GoogleDriveAccessError, GoogleDriveLibraryService } from "../external/GoogleDriveLibraryService";
 import { GoogleDriveLibraryRepository, type GoogleDriveFolderNode, type GoogleDriveLibraryEntry, type GoogleDriveLibrarySource } from "../external/GoogleDriveLibraryRepository";
@@ -52,6 +53,15 @@ export class PersonalDriveLibraryView extends BaseView {
   public render(): HTMLElement {
     const section = this.createElement("section", "catalog catalog--explore page-shell personal-drive-library");
     const heading = this.createElement("div", "personal-drive-library__eyebrow"); heading.append(this.createElement("span", "eyebrow", tr("drive.eyebrow")));
+    // Lumeo Web: "Adicionar link" in plain sight on this screen (the Android app opens it from its menu).
+    // The same window as Android's: paste the folder link, OK, name and type, Adicionar.
+    const web = !Capacitor.isNativePlatform();
+    if (web) {
+      const addLink = this.createElement("button", "button button--primary personal-drive-library__add-link", tr("drive.addLinkButton")) as HTMLButtonElement;
+      addLink.type = "button"; addLink.setAttribute("aria-haspopup", "dialog");
+      addLink.addEventListener("click", () => { if (!document.querySelector("dialog[open] .personal-drive-library__manager")) openManager(); });
+      heading.classList.add("personal-drive-library__eyebrow--web"); heading.append(addLink);
+    }
     const welcome = this.createElement("section", "personal-drive-library__welcome");
     welcome.append(this.createElement("h1", "personal-drive-library__welcome-title", tr("drive.welcome")), this.createElement("p", "personal-drive-library__welcome-copy", tr("drive.choose")));
     const choices = this.createElement("div", "personal-drive-library__choices");
@@ -288,7 +298,7 @@ export class PersonalDriveLibraryView extends BaseView {
         for (const [label, group] of sections) { const collection = this.createElement("section", "drive-comic-carousel"); collection.append(this.createElement("h2", "drive-comic-carousel__title", label)); const track = this.createElement("div", "drive-comic-carousel__track"); group.forEach(entry => track.append(cardFor(entry))); collection.append(track); grid.append(collection); }
         filtered.filter(entry => !comics.includes(entry)).slice(0, visibleLimit).forEach(entry => grid.append(cardFor(entry)));
       } else filtered.slice(0, visibleLimit).forEach(entry => grid.append(cardFor(entry)));
-      if (!grid.childElementCount) grid.append(this.createElement("p", "catalog__status", entries.length ? tr("drive.noMatch") : tr("drive.addFromMenu")));
+      if (!grid.childElementCount) grid.append(this.createElement("p", "catalog__status", entries.length ? tr("drive.noMatch") : tr(web ? "drive.addWithButton" : "drive.addFromMenu")));
       more.classList.toggle("is-hidden", filtered.length <= visibleLimit);
     };
     const drawFilters = (): void => { chips.replaceChildren(); const genres = [...new Set(entries.filter(entry => mode !== "choice" && (entry.contentType ?? "book") === mode).map(entry => entry.genre))].sort((a, b) => a.localeCompare(b, "pt-BR"));
@@ -530,7 +540,8 @@ function message(error: unknown): string {
     DRIVE_FOLDER_FORBIDDEN: tr("drive.error.forbidden"),
     DRIVE_ITEM_NOT_FOUND: tr("drive.error.notFound"),
     DRIVE_CONNECTION_FAILED: tr("drive.error.connection"),
-    DRIVE_PUBLIC_KEY_REJECTED: tr("drive.error.keyRejected"),
+    // The site has its own browser key (restricted to the site's addresses); Android's message speaks of the app.
+    DRIVE_PUBLIC_KEY_REJECTED: tr(Capacitor.isNativePlatform() ? "drive.error.keyRejected" : "drive.error.webKeyRejected"),
     DRIVE_RATE_LIMITED: tr("drive.error.rateLimited"),
     DRIVE_DOWNLOAD_REQUIRES_AUTH: tr("drive.error.downloadAuth"),
   })[error.code];

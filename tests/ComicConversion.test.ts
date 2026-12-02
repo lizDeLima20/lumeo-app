@@ -521,7 +521,11 @@ test("a quantidade de páginas e de regiões vem do documento, nunca de um núme
 test("a biblioteca abre a HQ pelo mesmo caminho da bancada", () => {
   const view = readFileSync(new URL("../src/views/ComicReaderView.ts", import.meta.url), "utf8");
   // The reader asks the service for a package instead of only hoping to find one.
-  assert.match(view, /new ComicConversionService\(converter\)\.open\(\{/);
+  // The library passes no cache of its own: the default (the device's store). Only the Estúdio's
+  // preview hands in a cache kept in memory (StudioComicPreview).
+  assert.match(view, /new ComicConversionService\(converter, this\.options\.conversionCache\)\.open\(\{/);
+  const app = readFileSync(new URL("../src/core/App.ts", import.meta.url), "utf8");
+  assert.match(app, /new ComicReaderView\(id, this\.readerManager, this\.state\.settings\.theme,\s*\(\) => this\.router\.navigate\("library"\), \(book\) => this\.syncBook\(book\), this\.state\.books\);/);
   assert.match(view, /new ComicArchiveConverter\(book\.fileType,/);
   assert.doesNotMatch(view, /completedForSource/, "nada de busca ampla por conversão compatível");
   // While the package is being made, the older overlay stays out of the way.

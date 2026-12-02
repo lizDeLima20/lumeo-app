@@ -311,3 +311,26 @@ Commit de segurança antes desta etapa: `19cba19c2a9a57a8feaae62f6dbc7edd5179c45
 6. **Liberar as rotas no site**: tirar o "Em breve" do build de produção web quando o servidor da Comunidade estiver no ar (o Android continua "Em breve" até um novo AAB com os plugins).
 7. **Exclusão de conta pelo site** (caminho HTTP com nova confirmação do Google).
 8. **Verificação OAuth aprovada** e, depois, a transição da raiz (`LUMEO_ROOT=app`), conforme [DOMINIO_LUMEOREADER.md](DOMINIO_LUMEOREADER.md#transição-lumeoreadercom-como-o-próprio-lumeo-web).
+
+---
+
+## Etapa 9: paridade com o Android, layout em tela inteira e Estúdio estilo Canva
+
+Detalhes, tabela Android × Web e testes: [LUMEO_WEB_PARIDADE.md](LUMEO_WEB_PARIDADE.md).
+
+- **Layout do site:**
+  - a janela inteira no computador, só no navegador (`data-platform="web"`, `web-desktop.css`); o Android não muda;
+  - barra com os lugares principais e o menu "Mais".
+- **Paridade:**
+  - Explorar é a biblioteca pessoal do Google Drive (a mesma tela do Android), com "Adicionar link do Drive";
+  - Premium com status real e "Assinar no app Android";
+  - nenhum botão morto (OneDrive só quando configurado).
+- **Estúdio:**
+  - importação de páginas (PDF, PNG, JPG, WebP, CBZ e CBR), com escolha de páginas e a forma e a resolução de cada uma;
+  - a arte como base editável;
+  - prévia no leitor de HQs real (balões, zoom e tela cheia);
+  - editor com uma barra só (Importar · Salvar · Visualizar · Exportar · Detalhes).
+- **Depende de você:**
+  - chave de navegador com a Drive API;
+  - app web no Firebase e domínios autorizados;
+  - origem OAuth depois da verificação.

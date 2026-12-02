@@ -108,7 +108,7 @@ import { Router, type RouteName } from "./Router";
 import { ComicReaderView } from "../views/ComicReaderView";
 import { ShareInvite, type ShareInviteDue } from "../views/ShareInvite";
 import { ShareInvitePolicy } from "../services/ShareInvitePolicy";
-import { ShareLumeo } from "../services/ShareLumeo";
+import { LUMEO_PLAY_URL, ShareLumeo } from "../services/ShareLumeo";
 import type { ShareableContent } from "../services/ContentShare";
 import { ShareContentResolver } from "../services/ShareContentResolver";
 import { ComicContentTypeResolver } from "../reader/comic/ComicContentType";
@@ -306,7 +306,8 @@ export class App {
     this.router.register("my-works", () => lazy(async () => new (await screens()).MyWorksView(await this.community(), this.studio(), community)));
     this.router.register("community-moderation", () => lazy(async () => new (await screens()).ModerationView(await this.community(), community)));
     this.router.register("studio", (params) => new StudioView(this.studio(), params.get("project"),
-      { home: () => this.router.navigate("home"), open: id => this.router.navigate("studio", id ? { project: id } : {}) }, this.studioCloud()));
+      { home: () => this.router.navigate("home"), open: id => this.router.navigate("studio", id ? { project: id } : {}) }, this.studioCloud(),
+      { settings: this.readerManager.settings, theme: () => this.state.settings.theme }));
     this.router.register("audiobooks", () => new AudiobooksView({
       sources: new GoogleDriveLibraryRepository(new ExternalLibraryStorage(this.database), this.state.currentUser?.id ?? "personal"), service: new PersonalDriveLibraryService(new GoogleDriveLibraryService()), player: this.audiobookPlayer,
       onAdd: () => this.router.navigate("explore", { addLink: "1" }), progress: this.audiobookProgress, covers: this.audioCovers(),
@@ -317,7 +318,8 @@ export class App {
       (bookId) => void this.deleteBook(bookId, false).then(() => this.router.refresh()),
       (genreId, name) => this.renameGenre(genreId, name)));
     this.router.register("explore", (params) => {
-      if (this.personal) {
+      // Android and the Lumeo Web: the person's own Google Drive folders (a link pasted by hand), the same screen.
+      if (this.personal || !Capacitor.isNativePlatform()) {
         const drive = new GoogleDriveLibraryService();
         return new PersonalDriveLibraryView(this.state, new GoogleDriveLibraryRepository(new ExternalLibraryStorage(this.database), this.state.currentUser?.id ?? "personal"), drive,
           new PersonalDriveImporter(drive, this.imports, this.books, this.genres, this.covers),
@@ -381,7 +383,13 @@ export class App {
         open: (bookId) => this.openLibraryBook(bookId) },
       () => this.router.navigate("collection-genre", { id: params.get("id") ?? "" })));
     this.router.register("premium", () => new PremiumView(this.premium, () => this.router.navigate("library"), () => this.ads.requiresRewards,
-      { available: () => this.ads.privacyOptionsAvailable(), open: () => this.ads.openPrivacyOptions() }));
+      { available: () => this.ads.privacyOptionsAvailable(), open: () => this.ads.openPrivacyOptions() },
+      // In the browser: the server's status for the signed-in account; bought in the Android app (Google Play).
+      Capacitor.isNativePlatform() ? null : {
+        appUrl: LUMEO_PLAY_URL,
+        // With the Lumeo sign-in on the site, the app only opens signed in (the account gate); a lost session reads as signed out.
+        account: async () => !FirebaseAccount.web ? "unavailable" : (await FirebaseAccount.current()).user ? "signed-in" : "signed-out",
+      }));
     this.router.register("settings", () => new SettingsView(this.state, (theme) => void this.changeTheme(theme),new StoragePersistenceService(),new DesktopLibraryFolderService(this.database),
       !this.personalAndroid && this.state.currentUser ? { connections: new OneDriveConnections(new ExternalLibraryStorage(this.database), this.state.currentUser.id),
         open: source => this.router.navigate("import", { source }) } : undefined, this.pwaInstall, FirebaseAccount.required && !PlayReviewAccess.active ? async requestId => {
@@ -853,7 +861,7 @@ export class App {
     // Comunidade and Estúdio are not released yet (src/features/ComingSoon.ts): their addresses open Início.
     if (comingSoon(route)) route = "home";
     const remoteOnly: readonly RouteName[] = ["catalog-book", "catalog-admin", "collection", "collection-genre", "comic"];
-    if (this.personal && remoteOnly.includes(route)) return "library";
+    if ((this.personal || !Capacitor.isNativePlatform()) && remoteOnly.includes(route)) return "library";
     if (this.state.authStatus === "LOCAL_LIBRARY_READY") return route === "login" || route === "register" || route === "device-conflict" ? "library" : route;
     const publicRoutes: readonly RouteName[] = ["login", "register", "privacy"];
     if (route === "privacy") return route;

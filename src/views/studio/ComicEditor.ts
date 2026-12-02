@@ -2,7 +2,7 @@ import type { ComicProject } from "../../studio/domain/ComicProject";
 import type { LumeoStudio } from "../../studio/LumeoStudio";
 import { VisualEditorModel } from "../../studio/visual/VisualEditorModel";
 import { StudioEditor } from "./StudioEditor";
-import { el, tr } from "./StudioDom";
+import { button, el, tr } from "./StudioDom";
 import { VisualEditorView } from "./visual/VisualEditorView";
 
 /**
@@ -17,6 +17,16 @@ export class ComicEditor extends StudioEditor<ComicProject> {
   public constructor(project: ComicProject, studio: LumeoStudio, onBack: () => void) { super(project, studio, onBack); }
 
   protected className(): string { return "studio-comic-editor"; }
+
+  /** "Importar páginas": PDF, PNG, JPG, WebP, CBZ or CBR, the pages chosen one by one. */
+  protected override barActions(): HTMLElement[] {
+    const item = button("button button--secondary studio-editor__import", tr("studio.import.open"), () => void this.view?.importFiles());
+    item.title = tr("studio.import.hint");
+    return [item];
+  }
+
+  /** A comic opens in Lumeo's own comic reader. */
+  protected override previewable(): boolean { return true; }
 
   protected paintBody(): void {
     this.body.replaceChildren(el("p", "studio-panel__note", tr("studio.visual.loading")));

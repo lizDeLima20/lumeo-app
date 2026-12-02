@@ -127,7 +127,8 @@ describe("Conclusão da leitura: sempre dá para compartilhar", () => {
   it("o livro anuncia a conclusão toda vez que a tela final aparece (também numa releitura)", () => {
     const reader = read("src/views/ReaderView.ts"), comic = read("src/views/ComicReaderView.ts");
     assert.match(reader, /announceReadingCompleted\(book\.id\);/);
-    assert.match(comic, /if \(!this\.completedAnnounced && this\.book && this\.totalPages > 0 && this\.currentPage >= this\.totalPages\) \{ this\.completedAnnounced = true; announceReadingCompleted\(this\.book\.id\); \}/);
+    // Every reading in the library; only the Estúdio's preview (not a reading) stays out.
+    assert.match(comic, /if \(!this\.options\.preview && !this\.completedAnnounced && this\.book && this\.totalPages > 0 && this\.currentPage >= this\.totalPages\) \{ this\.completedAnnounced = true; announceReadingCompleted\(this\.book\.id\); \}/);
   });
 
   it("'Compartilhar esta leitura' na tela final abre a folha na hora; ao fechar, só a avaliação da Play", async () => {

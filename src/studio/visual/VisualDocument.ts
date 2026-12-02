@@ -28,7 +28,9 @@ export interface ShapeEl extends Base { type: "shape"; shape: "rect" | "ellipse"
 export type VisualElement = TextEl | ImageEl | FrameEl | BalloonEl | ShapeEl;
 export type ElementType = VisualElement["type"];
 
-export interface VisualPage { id: string; background: string; elements: VisualElement[] }
+/** `height`: a page brought in from outside (a PDF page, a scan, a CBZ page) keeps its own shape - same
+ *  width (PAGE_WIDTH units), its own height. Absent: the 2:3 page of the Estúdio (PAGE_HEIGHT). */
+export interface VisualPage { id: string; background: string; elements: VisualElement[]; height?: number }
 export interface VisualDocument {
   schema: 2;
   projectId: string;
@@ -49,6 +51,34 @@ const scale = PAGE_WIDTH / COMIC_PAGE.width;
 
 export function blankPage(background = "#ffffff"): VisualPage { return { id: studioId(), background, elements: [] }; }
 
+/** The page's own height limits, in page units: from a wide 4:1 strip to a tall 1:4 webtoon panel. */
+export const PAGE_HEIGHT_RANGE = { min: 250, max: 4000 } as const;
+
+/** A page's height in page units: its own (an imported page) or the Estúdio's 2:3 page. */
+export function pageHeight(page: Pick<VisualPage, "height">): number {
+  const value = page.height;
+  return typeof value === "number" && Number.isFinite(value) && value >= PAGE_HEIGHT_RANGE.min && value <= PAGE_HEIGHT_RANGE.max ? value : PAGE_HEIGHT;
+}
+
+/** The page's size in page units. */
+export function pageSize(page: Pick<VisualPage, "height">): { width: number; height: number } { return { width: PAGE_WIDTH, height: pageHeight(page) }; }
+
+/** The element that holds an imported page's art: the editable base, under everything else. */
+export const PAGE_BASE = "page-base";
+
+/**
+ * A page brought in from outside (PDF, PNG, JPG, WebP, CBZ, CBR): its own shape (the image's
+ * proportion, within PAGE_HEIGHT_RANGE), the art as a locked image filling the page (the base the
+ * author draws balloons and texts over), never cropped.
+ */
+export function importedPage(imageId: string, size: { width: number; height: number }, background = "#ffffff"): VisualPage {
+  const ratio = size.width > 0 && size.height > 0 ? size.height / size.width : PAGE_HEIGHT / PAGE_WIDTH;
+  const height = Math.round(Math.min(PAGE_HEIGHT_RANGE.max, Math.max(PAGE_HEIGHT_RANGE.min, PAGE_WIDTH * ratio)));
+  return { id: studioId(), background, height, elements: [
+    { id: studioId(), type: "image", imageId, fit: "contain", x: 0, y: 0, w: PAGE_WIDTH, h: height, rotation: 0, opacity: 1, locked: true, name: PAGE_BASE },
+  ] };
+}
+
 /** A new element of a type, centered on the page, with sensible defaults. */
 export function createElement(type: ElementType, at: { x: number; y: number } = { x: PAGE_WIDTH / 2, y: PAGE_HEIGHT / 2 }, imageId: string | null = null): VisualElement {
   const base = (w: number, h: number): Base => ({ id: studioId(), x: Math.round(at.x - w / 2), y: Math.round(at.y - h / 2), w, h, rotation: 0, opacity: 1 });
@@ -56,7 +86,7 @@ export function createElement(type: ElementType, at: { x: number; y: number } = 
     case "text": return { ...base(600, 140), type, text: "", style: { ...DEFAULT_TEXT } };
     case "image": return { ...base(600, 600), type, imageId: imageId ?? "", fit: "contain" };
     case "frame": return { ...base(700, 450), type, imageId, fit: "cover", stroke: "#111111", strokeWidth: 6, fill: "#f4f2ee" };
-    case "balloon": return { ...base(380, 200), type, style: "speech", text: "", speaker: "", tail: { x: 0.3, y: 1.35 }, textStyle: { ...BALLOON_TEXT } };
+    case "balloon": return { ...base(440, 260), type, style: "speech", text: "", speaker: "", tail: { x: 0.3, y: 1.35 }, textStyle: { ...BALLOON_TEXT } };
     case "shape": return { ...base(300, 300), type, shape: "rect", fill: "#e9e4ff", stroke: "#5946b2", strokeWidth: 4 };
   }
 }
@@ -133,7 +163,12 @@ export function pageIsBlank(page: VisualPage): boolean { return page.elements.le
 export function readVisualDocument(value: unknown): VisualDocument | null {
   const doc = value as VisualDocument | null;
   if (!doc || doc.schema !== 2 || typeof doc.projectId !== "string" || !doc.cover || !Array.isArray(doc.pages)) return null;
-  const page = (item: VisualPage): VisualPage => ({ id: typeof item?.id === "string" ? item.id : studioId(), background: typeof item?.background === "string" ? item.background : "#ffffff",
-    elements: Array.isArray(item?.elements) ? item.elements.filter(element => element && typeof element.id === "string" && ["text", "image", "frame", "balloon", "shape"].includes(element.type)) : [] });
+  const page = (item: VisualPage): VisualPage => {
+    const value: VisualPage = { id: typeof item?.id === "string" ? item.id : studioId(), background: typeof item?.background === "string" ? item.background : "#ffffff",
+      elements: Array.isArray(item?.elements) ? item.elements.filter(element => element && typeof element.id === "string" && ["text", "image", "frame", "balloon", "shape"].includes(element.type)) : [] };
+    // Only a height within the limits is kept; anything else is the Estúdio's 2:3 page.
+    if (item && pageHeight(item) !== PAGE_HEIGHT) value.height = pageHeight(item);
+    return value;
+  };
   return { schema: 2, projectId: doc.projectId, width: PAGE_WIDTH, height: PAGE_HEIGHT, revision: Number(doc.revision) || 0, cover: page(doc.cover), pages: doc.pages.map(page) };
 }

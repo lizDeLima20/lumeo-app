@@ -29,6 +29,16 @@ import type { ComicTextRegion } from "../reader/comic/interaction/ComicInteracti
 import { comicRegionBounds } from "../reader/comic/interaction/ComicRegionBounds";
 import type { ComicPoint } from "../reader/comic/ComicFoldGeometry";
 import { ReaderFileMissingError, type ReaderManager } from "../reader/ReaderManager";
+import type { ComicConversionCache } from "../reader/comic/interaction/ComicConversionCache";
+
+/** What the comic reader needs from its host: the comic (book and file), where reading progress
+ *  goes, and the reading preferences. The library passes its ReaderManager; the Estúdio's preview
+ *  passes the comic being made, kept only in memory (StudioComicPreview). */
+export type ComicReaderHost = Pick<ReaderManager, "source" | "saveReflow" | "settings">;
+
+/** `preview`: the Estúdio's preview - no reading progress kept and no "finished" moment.
+ *  `conversionCache`: where the balloons found on each page are kept (the device's store by default). */
+export interface ComicReaderOptions { preview?: boolean; conversionCache?: ComicConversionCache }
 import { announceReadingCompleted } from "../reader/ReadingProgressService";
 import { ReaderImmersive } from "../services/ReaderImmersive";
 import { ReaderScreenAwake } from "../services/ReaderScreenAwake";
@@ -110,10 +120,11 @@ export class ComicReaderView extends BaseView {
   private settingsPanel: ReaderSettingsPanel | null = null;
   private readonly readingDays = new ReadingDayTracker(new StorageService());
 
-  public constructor(private readonly bookId: string, private readonly manager: ReaderManager,
+  public constructor(private readonly bookId: string, private readonly manager: ComicReaderHost,
     globalTheme: "light" | "dark", private readonly onBack: () => void,
     private readonly onBookUpdated: (book: Book) => void,
-    private readonly reminderBooks: readonly Pick<Book, "id" | "title" | "author" | "cover">[] = []) {
+    private readonly reminderBooks: readonly Pick<Book, "id" | "title" | "author" | "cover">[] = [],
+    private readonly options: ComicReaderOptions = {}) {
     super();
     this.processor = new ComicPageProcessor([new PdfTextLayerFragmentSource(), new TesseractComicOcrSource()]);
     this.theme = ComicReaderView.storedTheme() ?? globalTheme;
@@ -279,7 +290,7 @@ export class ComicReaderView extends BaseView {
     try {
       const converter = book.fileType === "cbr" || book.fileType === "cbz"
         ? new ComicArchiveConverter(book.fileType, this.engine instanceof ComicArchiveSource ? this.engine : undefined) : new ComicPdfConverter();
-      const outcome = await new ComicConversionService(converter).open({
+      const outcome = await new ComicConversionService(converter, this.options.conversionCache).open({
         bookId: this.bookId, blob, title: book.title, fileName: book.fileName,
         // The library marks a book as a comic or not; it has no separate mark for manga
         // yet, so every comic is prepared as one and read left to right. The converter
@@ -580,7 +591,7 @@ export class ComicReaderView extends BaseView {
     this.overlay.clear();
     this.bubble?.closeNow();
     // The last page reached: completed (once per opening, also on a re-read), for the share invitation.
-    if (!this.completedAnnounced && this.book && this.totalPages > 0 && this.currentPage >= this.totalPages) { this.completedAnnounced = true; announceReadingCompleted(this.book.id); }
+    if (!this.options.preview && !this.completedAnnounced && this.book && this.totalPages > 0 && this.currentPage >= this.totalPages) { this.completedAnnounced = true; announceReadingCompleted(this.book.id); }
     // The page itself decides: a banner only in what the picture leaves free below it.
     this.adSlot.pageShown(this.readingPage, () => { const geometry = this.geometry; return geometry ? Math.max(0, geometry.height - geometry.top - geometry.pageHeight) : 0; });
     this.hints?.rewind();

@@ -31,6 +31,8 @@ import "./styles/native-launch-splash.css";
 import "./styles/premium-badge.css";
 import "./styles/studio.css";
 import "./styles/community.css";
+import "./styles/web-desktop.css";
+import { Capacitor } from "@capacitor/core";
 import { App } from "./core/App";
 import { EnvironmentConfig } from "./config/EnvironmentConfig";
 import { GlobalErrorHandler } from "./errors/GlobalErrorHandler";
@@ -41,6 +43,10 @@ import { ServiceWorkerRegistrationService } from "./pwa/ServiceWorkerRegistratio
 
 // A WebView too old for the app: public/compat/webview-check.js is already showing how to update it.
 if ((window as Window & { lumeoWebViewUnsupported?: string[] }).lumeoWebViewUnsupported) throw new Error("LUMEO_WEBVIEW_UNSUPPORTED");
+
+// "web" or "android": the Lumeo Web's own layout for wide screens (web-desktop.css) applies only in the browser,
+// so the Android app (tablets included) keeps exactly its layout.
+document.documentElement.dataset.platform = Capacitor.isNativePlatform() ? Capacitor.getPlatform() : "web";
 
 const outlet = document.querySelector<HTMLElement>("#app");
 const header = document.querySelector<HTMLElement>("#app-header");

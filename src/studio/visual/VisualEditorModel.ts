@@ -1,7 +1,7 @@
 import { studioId } from "../domain/StudioProject";
 import type { ComicLayoutId } from "../domain/ComicProject";
 import { placeOnPage, type PagePlacement } from "./Snapping";
-import { blankPage, createElement, PAGE_HEIGHT, PAGE_WIDTH, templateFrames, type ElementType, type VisualDocument, type VisualElement, type VisualPage } from "./VisualDocument";
+import { blankPage, createElement, pageHeight, pageSize, PAGE_WIDTH, templateFrames, type ElementType, type VisualDocument, type VisualElement, type VisualPage } from "./VisualDocument";
 
 /** Which pages the editor works on: the cover only, or the cover and the comic pages. */
 export type EditorScope = "cover" | "pages";
@@ -73,8 +73,8 @@ export class VisualEditorModel {
   // ---- Elements. --------------------------------------------------------------------------------
 
   /** `at`: where its center goes (a drop point); the page's center by default. */
-  public add(type: ElementType, imageId: string | null = null, at: { x: number; y: number } = { x: PAGE_WIDTH / 2, y: PAGE_HEIGHT / 2 }): VisualElement {
-    const element = createElement(type, at, imageId);
+  public add(type: ElementType, imageId: string | null = null, at?: { x: number; y: number }): VisualElement {
+    const element = createElement(type, at ?? { x: PAGE_WIDTH / 2, y: pageHeight(this.page) / 2 }, imageId);
     this.change(() => { this.page.elements.push(element); this.selection = element.id; });
     return element;
   }
@@ -127,7 +127,7 @@ export class VisualEditorModel {
   /** Against the page's edges or center. */
   public place(id: string | null, placement: PagePlacement): void {
     const element = this.page.elements.find(item => item.id === id);
-    if (element) this.update(element.id, placeOnPage(element, { width: PAGE_WIDTH, height: PAGE_HEIGHT }, placement));
+    if (element) this.update(element.id, placeOnPage(element, pageSize(this.page), placement));
   }
 
   /** A balloon's tail tip, in fractions of its box (outside the box is allowed: it points at the speaker). */
@@ -178,6 +178,22 @@ export class VisualEditorModel {
     const from = this.pageIndex, to = from + offset;
     if (to < 0 || to >= this.document.pages.length) return;
     this.change(() => { const [page] = this.document.pages.splice(from, 1); this.document.pages.splice(to, 0, page!); this.pageIndex = to; });
+  }
+
+  /**
+   * Pages brought in from outside (PDF, images, CBZ/CBR), in their order, after the current page (or
+   * at `at`): one undo step for the whole batch. An empty first page left by a new comic is replaced.
+   */
+  public insertPages(pages: readonly VisualPage[], at = this.pageIndex + 1): void {
+    if (this.scope !== "pages" || pages.length === 0) return;
+    this.change(() => {
+      const list = this.document.pages;
+      const replaceBlank = list.length === 1 && list[0]!.elements.length === 0;
+      if (replaceBlank) list.splice(0, 1);
+      const index = replaceBlank ? 0 : Math.max(0, Math.min(at, list.length));
+      list.splice(index, 0, ...pages);
+      this.pageIndex = index; this.selection = null;
+    });
   }
 
   /** A page dragged to another place in the strip. */

@@ -33,7 +33,9 @@ describe("MobileNavigationDrawer", () => {
     assert.match(styles, /@media \(min-width: 64rem\)\s*\{\s*\.hamburger-button, \.mobile-navigation\s*\{\s*display:\s*none/s);
     assert.match(header, /AUTHENTICATED_NAVIGATION/);
     assert.match(header, /new MobileNavigationDrawer\(items,/);
-    assert.match(header, /items\.forEach\(\(item\) => desktopNav\.append/);
+    // The desktop bar shows the same items (on the Lumeo Web, some of them inside "Mais").
+    assert.match(header, /const onBar = web \? items\.filter\(item => !WEB_MENU_ITEMS\.has\(item\.labelKey\)\) : items;/);
+    assert.match(header, /onBar\.forEach\(\(item\) => \{\s*desktopNav\.append\(this\.navigationButton\(item\)\);/);
     assert.match(header, /this\.drawer\.mount\(document\.body\)/);
   });
 });

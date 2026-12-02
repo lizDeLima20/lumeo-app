@@ -13,16 +13,30 @@ import { BaseView } from "./BaseView";
 /** Google's form to review the ads consent: shown only where it applies (see AdsController). */
 export interface PrivacyOptions { available(): Promise<boolean>; open(): Promise<unknown>; }
 
+/**
+ * Premium in the browser (Lumeo Web): the browser SELLS NOTHING and simulates nothing. The status is the
+ * server's answer for the signed-in account (/premium/entitlement, the same the Android app asks); the
+ * subscription itself is bought with Google Play in the Android app, so the button opens the app's page
+ * on Google Play. `account`: "signed-in" (the status can be checked), "signed-out" (a sign-in button),
+ * "unavailable" (this site has no Lumeo sign-in yet: said plainly, no dead button).
+ */
+export interface WebPremium {
+  account(): Promise<"signed-in" | "signed-out" | "unavailable">;
+  signIn?(): void;
+  appUrl: string;
+}
+
 export class PremiumView extends BaseView {
   private stop: (() => void) | null = null;
   /** `videos`: whether this build's free plan asks for rewarded videos. Without them the free plan
    *  downloads and links freely, so neither card may offer "no videos" or "no link limit". */
   public constructor(private readonly premium: PremiumManager, private readonly onBack: () => void, private readonly videos: () => boolean = () => false,
-    private readonly privacyOptions: PrivacyOptions | null = null) { super(); }
+    private readonly privacyOptions: PrivacyOptions | null = null, private readonly web: WebPremium | null = null) { super(); }
 
   public override unmount(): void { this.stop?.(); this.stop = null; super.unmount(); }
 
   public render(): HTMLElement {
+    if (this.web) return this.renderWeb(this.web);
     const section = this.createElement("section", "page-shell premium-view");
     const back = this.createElement("button", "back-link premium-view__back", this.t("ui.common.back")); back.type = "button"; back.addEventListener("click", this.onBack);
     const header = this.createElement("header", "premium-view__header");
@@ -89,6 +103,65 @@ export class PremiumView extends BaseView {
       }).catch(() => say(this.t("premium.billingError")));
       void this.premium.refresh();
     }
+    return section;
+  }
+
+  /** Premium on the Lumeo Web: real status, the subscription in the Android app, never a button that does nothing. */
+  private renderWeb(web: WebPremium): HTMLElement {
+    const section = this.createElement("section", "page-shell premium-view premium-view--web");
+    const back = this.createElement("button", "back-link premium-view__back", this.t("ui.common.back")); back.type = "button"; back.addEventListener("click", this.onBack);
+    const header = this.createElement("header", "premium-view__header");
+    header.append(this.createElement("p", "eyebrow", "★ LUMEO"), this.createElement("h1", "page-title", this.t("premium.title")), this.createElement("p", "page-subtitle", this.t("premium.subtitle")));
+    const status = this.createElement("p", "premium-view__status"); status.setAttribute("role", "status");
+    const plans = this.createElement("div", "premium-view__plans");
+    const note = this.createElement("p", "premium-view__note"); note.setAttribute("role", "status"); note.setAttribute("aria-live", "polite");
+    const actions = this.createElement("div", "premium-view__actions");
+    section.append(back, header, status, plans, note, actions, this.createElement("p", "premium-view__terms", this.t("premium.terms")));
+    const link = (className: string, text: string, href: string): HTMLAnchorElement => {
+      const anchor = this.createElement("a", className, text); anchor.href = href; anchor.target = "_blank"; anchor.rel = "noopener noreferrer"; return anchor;
+    };
+    let account: "signed-in" | "signed-out" | "unavailable" = "unavailable";
+    const draw = (state: PremiumState): void => {
+      const premium = state.status === "premium";
+      status.textContent = account !== "signed-in" ? "" : state.status === "unknown" ? this.t("premium.web.checking")
+        : premium ? statusText(state, key => this.t(key as never), iso => this.t("premium.activeUntil", { date: premiumDate(iso, I18nManager.shared.locale) }))
+        : state.offline ? this.t("premium.offline") : this.t("premium.web.free");
+      status.classList.toggle("is-premium", premium);
+      const annual = this.createElement("article", "premium-plan premium-plan--annual");
+      annual.append(this.createElement("h2", "premium-plan__name", this.t("premium.annual")));
+      const benefits = this.createElement("div", "premium-plan__benefits");
+      if (this.videos()) benefits.append(this.points([this.t("premium.annualPoint1"), this.t("premium.annualPoint2"), this.t("premium.annualPoint3"), this.t("premium.annualPoint4")]));
+      benefits.append(this.createElement("p", "premium-plan__text premium-plan__banners", this.t("premium.bannersNote")));
+      annual.append(benefits);
+      if (premium) { if (state.source === "play_subscription") annual.append(this.createElement("p", "premium-plan__current", this.t("premium.current"))); }
+      else annual.append(link("button button--primary premium-plan__buy", this.t("premium.web.subscribe"), web.appUrl));
+      annual.append(this.createElement("p", "premium-plan__text", premium ? this.t("premium.annualRenew") : this.t("premium.web.how")));
+      plans.replaceChildren(annual, this.freeCard(state));
+      actions.replaceChildren();
+      if (account === "signed-in") {
+        const refresh = this.createElement("button", "button button--secondary premium-view__refresh", this.t("premium.web.refresh")) as HTMLButtonElement; refresh.type = "button";
+        refresh.addEventListener("click", () => void (async () => {
+          refresh.disabled = true; note.textContent = this.t("premium.web.checking");
+          try { const next = await this.premium.restore(); note.textContent = next.offline ? this.t("premium.web.checkFailed") : next.status === "premium" ? this.t("premium.restored") : this.t("premium.web.free"); }
+          catch { note.textContent = this.t("premium.web.checkFailed"); }
+          finally { refresh.disabled = false; }
+        })());
+        actions.append(refresh);
+        if (state.source === "play_subscription") actions.append(link("button button--secondary", this.t("premium.web.manage"), "https://play.google.com/store/account/subscriptions?package=com.lumeo.reader"));
+      } else if (account === "signed-out" && web.signIn) {
+        const signIn = this.createElement("button", "button button--secondary", this.t("premium.web.signInButton")) as HTMLButtonElement; signIn.type = "button";
+        signIn.addEventListener("click", () => web.signIn?.());
+        actions.append(signIn);
+      }
+    };
+    this.stop = this.premium.subscribe(draw);
+    draw(this.premium.current);
+    void web.account().catch(() => "unavailable" as const).then(found => {
+      account = found;
+      if (found === "signed-in") { note.textContent = ""; void this.premium.refresh().catch(() => undefined); }
+      else note.textContent = this.t(found === "signed-out" ? "premium.web.signIn" : "premium.web.accountSoon");
+      draw(this.premium.current);
+    });
     return section;
   }
 

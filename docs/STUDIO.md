@@ -141,3 +141,15 @@ O editor visual foi pensado primeiro para o computador, sem perder o celular e o
 ## Projetos privados no Google Drive
 
 Os projetos do Estúdio podem ficar também na pasta **"Projetos privados"** do Google Drive do autor (Lumeo — Meu Feed), para começar no computador e continuar no celular: `src/studio/sync/StudioDriveSync.ts` (sincronização e conflitos) e `StudioCloud.ts` (conta padrão do Drive). Cada projeto é uma pasta com `projeto.json` e as imagens; nada é compartilhado e nada vai para o Supabase. Editado nos dois aparelhos, a outra versão vira uma cópia: nada se perde. Detalhes em [LUMEO_WEB.md](LUMEO_WEB.md), Etapa 7.
+
+## Importar páginas e prévia no leitor (Lumeo Web, Etapa 9)
+
+- **Importar páginas:**
+  - PDF, PNG, JPG, WebP, CBZ e CBR, com escolha de páginas;
+  - cada página guarda a própria proporção e resolução, e a arte vira a camada base travada.
+- **Visualizar:**
+  - abre a HQ no `ComicReaderView` da biblioteca, com o mesmo motor de balões, zoom e tela cheia;
+  - nada vai para a biblioteca.
+- **Balão de fala:** desenhado como elipse, para o leitor reconhecer e ampliar.
+
+Detalhes: [LUMEO_WEB_PARIDADE.md](LUMEO_WEB_PARIDADE.md#2-estúdio).

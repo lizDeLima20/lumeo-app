@@ -114,6 +114,9 @@ describe("I18nManager", () => {
       // Estúdio visual: "Texto", "Duplicar", "Página", "Forma", "Elipse", "Grito" are the same in Spanish.
       "studio.visual.content", "studio.visual.duplicate", "studio.visual.duplicatePage", "studio.visual.page", "studio.visual.shape",
       "studio.visual.shape.ellipse", "studio.visual.shapeKind", "studio.visual.shout", "studio.visual.text",
+      // Importar páginas (Lumeo Web's Estúdio): "Importar páginas", "Cancelar", "Todas", "Páginas", "Página importada" are the same in Spanish.
+      "studio.import.baseLayer", "studio.import.cancel", "studio.import.open", "studio.import.pageLabel", "studio.import.pages", "studio.import.progress",
+      "studio.import.range", "studio.import.selectAll", "studio.import.submit", "studio.import.title",
       // "Sincronizando…" is the same in Spanish.
       "studio.sync.running",
       // Moderação: "nada encontrado" is the same in Spanish.

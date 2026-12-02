@@ -6,6 +6,7 @@ import { StudioCloud, type StudioCloudError } from "../../studio/sync/StudioClou
 import type { TranslationKey } from "../../i18n/I18nManager";
 import { BaseView } from "../BaseView";
 import { button, el, shortDate, tr } from "./StudioDom";
+import type { StudioPreviewContext } from "./StudioComicPreview";
 
 export interface StudioNavigation {
   home(): void;
@@ -19,12 +20,14 @@ export interface StudioNavigation {
  */
 export class StudioView extends BaseView {
   /** The open project's editor (BookEditor or ComicEditor, loaded on demand from StudioEditors). */
-  private editor: { render(): HTMLElement; close(): Promise<void> } | null = null;
+  private editor: { render(): HTMLElement; close(): Promise<void>; setPreviewContext(context: StudioPreviewContext | null): void } | null = null;
   private disposed = false;
 
   /** `cloud`: "Projetos privados" in the author's Drive, where the Drive is available (null: no sync box). */
   public constructor(private readonly studio: LumeoStudio, private readonly projectId: string | null, private readonly navigation: StudioNavigation,
-    private readonly cloud: StudioCloud | null = null) { super(); }
+    private readonly cloud: StudioCloud | null = null,
+    /** "Visualizar no leitor": the reader's preferences and the theme (null: no preview). */
+    private readonly preview: StudioPreviewContext | null = null) { super(); }
 
   public render(): HTMLElement {
     // BaseView.mount() unmounts before it renders: this render is the live one again.
@@ -53,6 +56,8 @@ export class StudioView extends BaseView {
       root.replaceChildren(button("link-button studio-view__back", tr("studio.project.back"), () => this.navigation.open()), el("p", "studio-view__empty", tr("studio.project.notFound")));
       return;
     }
+    this.editor.setPreviewContext(this.preview);
+    root.classList.add("studio-view--editor");
     root.replaceChildren(this.editor.render());
   }
 

@@ -5,9 +5,11 @@ import type { LumeoStudio } from "../../../studio/LumeoStudio";
 import { drawElement, FONT_STACKS, type ImageLookup } from "../../../studio/visual/SceneRenderer";
 import { snapMove, type PagePlacement, type SnapGuide } from "../../../studio/visual/Snapping";
 import { ensureFonts } from "../../../studio/visual/StudioFonts";
-import { PAGE_HEIGHT, PAGE_WIDTH, type BalloonEl, type BalloonStyle, type FontFamily, type VisualElement, type VisualPage } from "../../../studio/visual/VisualDocument";
+import { PAGE_BASE, PAGE_WIDTH, pageHeight, type BalloonEl, type BalloonStyle, type FontFamily, type VisualElement, type VisualPage } from "../../../studio/visual/VisualDocument";
 import type { VisualEditorModel } from "../../../studio/visual/VisualEditorModel";
 import { button, el, imageErrorText, labelled, pickImages, tr } from "../StudioDom";
+import { pageFileKind } from "../../../studio/media/StudioPageImporter";
+import { PageImportDialog, pickPageFiles } from "../PageImportDialog";
 
 type KonvaModule = typeof Konva;
 const TYPE_KEYS: Readonly<Record<VisualElement["type"], TranslationKey>> = {
@@ -62,6 +64,9 @@ export class VisualEditorView {
   private disposeModel: (() => void) | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private draggedPage: number | null = null;
+  /** The page (and its height) the canvas was last sized for. */
+  private fittedPage = "";
+  private fittedHeight = 0;
   private readonly keydown = (event: KeyboardEvent): void => this.shortcut(event);
   private readonly pasted = (event: ClipboardEvent): void => this.paste(event);
 
@@ -138,9 +143,13 @@ export class VisualEditorView {
   /** The page fits the space it has (the width of the column, never taller than the window), times the zoom. */
   private fit(): void {
     if (!this.stage) return;
-    const width = Math.max(200, this.canvasBox.clientWidth - 16), maxHeight = Math.max(320, window.innerHeight * 0.78);
-    this.scale = Math.min(width / PAGE_WIDTH, maxHeight / PAGE_HEIGHT) * this.zoom;
-    this.stage.size({ width: Math.round(PAGE_WIDTH * this.scale), height: Math.round(PAGE_HEIGHT * this.scale) });
+    // On a computer the canvas has the window's height (the editor fills the screen): the page fits it.
+    const fills = getComputedStyle(this.canvasBox).getPropertyValue("--fit-height").trim() === "1";
+    const width = Math.max(200, this.canvasBox.clientWidth - 16), maxHeight = Math.max(320, fills ? this.canvasBox.clientHeight - 16 : window.innerHeight * 0.78);
+    const height = pageHeight(this.model.page);
+    this.fittedPage = this.model.page.id;
+    this.scale = Math.min(width / PAGE_WIDTH, maxHeight / height) * this.zoom;
+    this.stage.size({ width: Math.round(PAGE_WIDTH * this.scale), height: Math.round(height * this.scale) });
     this.stage.scale({ x: this.scale, y: this.scale });
     this.canvasBox.dataset.zoomed = this.zoom > 1 ? "true" : "false";
     this.zoomButton.textContent = `${Math.round(this.zoom * 100)}%`;
@@ -173,9 +182,41 @@ export class VisualEditorView {
       this.canvasBox.classList.remove("is-dropping");
       if (!hasFiles(event)) return;
       event.preventDefault();
-      const files = [...(event.dataTransfer?.files ?? [])].filter(file => file.type.startsWith("image/"));
+      const dropped = [...(event.dataTransfer?.files ?? [])];
+      // A PDF or a comic archive dropped on the page: its pages are chosen and brought in as pages.
+      if (this.model.scope === "pages" && dropped.some(file => ["pdf", "cbz", "cbr"].includes(pageFileKind(file) ?? ""))) { void this.importFiles(dropped); return; }
+      const files = dropped.filter(file => file.type.startsWith("image/"));
       void this.addFiles(files, this.pagePoint(event.clientX, event.clientY));
     });
+    // Files dropped on the page strip always come in as pages (pictures included).
+    this.strip.addEventListener("dragover", event => {
+      if (!hasFiles(event) || this.draggedPage !== null) return;
+      event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+      this.strip.classList.add("is-dropping");
+    });
+    this.strip.addEventListener("dragleave", () => this.strip.classList.remove("is-dropping"));
+    this.strip.addEventListener("drop", event => {
+      this.strip.classList.remove("is-dropping");
+      if (!hasFiles(event) || this.draggedPage !== null) return;
+      event.preventDefault();
+      void this.importFiles([...(event.dataTransfer?.files ?? [])]);
+    });
+  }
+
+  /**
+   * "Importar páginas": PDF (one or many pages), PNG, JPG, WebP, CBZ or CBR. The author chooses the
+   * pages; each comes in as a page of its own shape with the art as its base, after the current page
+   * (or at the end), in one undo step. Without `files`, the device's picker opens.
+   */
+  public async importFiles(files?: readonly File[]): Promise<void> {
+    if (this.model.scope !== "pages") return;
+    const chosen = files ?? await pickPageFiles();
+    if (!chosen.length) return;
+    this.note.textContent = "";
+    const result = await new PageImportDialog(this.studio, id => this.bitmap(id)).open(chosen);
+    if (!result || !result.pages.length) { if (result?.failed) this.note.textContent = tr("studio.import.someFailed", { count: result.failed }); return; }
+    this.model.insertPages(result.pages, result.place === "end" ? this.model.pages.length : this.model.pageIndex + 1);
+    this.note.textContent = result.failed ? tr("studio.import.someFailed", { count: result.failed }) : tr("studio.import.done", { count: result.pages.length });
   }
 
   /** A point on the screen, in page units (null: outside the page). */
@@ -183,7 +224,7 @@ export class VisualEditorView {
     if (!this.stage) return null;
     const box = this.stage.content.getBoundingClientRect();
     const x = (clientX - box.left) / this.scale, y = (clientY - box.top) / this.scale;
-    return x >= 0 && y >= 0 && x <= PAGE_WIDTH && y <= PAGE_HEIGHT ? { x, y } : null;
+    return x >= 0 && y >= 0 && x <= PAGE_WIDTH && y <= pageHeight(this.model.page) ? { x, y } : null;
   }
 
   private async loadImages(): Promise<void> {
@@ -206,8 +247,11 @@ export class VisualEditorView {
   private draw(): void {
     if (!this.stage) return;
     const page = this.model.page;
+    // Another page with its own shape (an imported page): the canvas takes that shape first.
+    if (this.fittedPage !== page.id && this.fittedHeight !== pageHeight(page)) { this.fit(); return; }
+    this.fittedPage = page.id; this.fittedHeight = pageHeight(page);
     this.layer.destroyChildren();
-    this.layer.add(new this.konva.Rect({ x: 0, y: 0, width: PAGE_WIDTH, height: PAGE_HEIGHT, fill: page.background, name: "page", shadowColor: "rgba(0,0,0,.25)", shadowBlur: 18 }));
+    this.layer.add(new this.konva.Rect({ x: 0, y: 0, width: PAGE_WIDTH, height: pageHeight(page), fill: page.background, name: "page", shadowColor: "rgba(0,0,0,.25)", shadowBlur: 18 }));
     for (const element of page.elements) if (!element.hidden) this.layer.add(this.node(element));
     this.layer.add(this.transformer);
     const selected = this.model.selected;
@@ -230,7 +274,7 @@ export class VisualEditorView {
     shape.on("dragmove", event => {
       if ((event.evt as MouseEvent).altKey) { this.showGuides([]); return; }
       const others = this.model.page.elements.filter(item => item.id !== element.id && !item.hidden);
-      const snapped = snapMove({ x: shape.x() - element.w / 2, y: shape.y() - element.h / 2, w: element.w, h: element.h }, others, { width: PAGE_WIDTH, height: PAGE_HEIGHT }, SNAP_PX / this.scale);
+      const snapped = snapMove({ x: shape.x() - element.w / 2, y: shape.y() - element.h / 2, w: element.w, h: element.h }, others, { width: PAGE_WIDTH, height: pageHeight(this.model.page) }, SNAP_PX / this.scale);
       shape.position({ x: snapped.x + element.w / 2, y: snapped.y + element.h / 2 });
       this.showGuides(snapped.guides);
     });
@@ -247,7 +291,7 @@ export class VisualEditorView {
   private showGuides(guides: readonly SnapGuide[]): void {
     this.layer.find(".guide").forEach(node => node.destroy());
     for (const guide of guides) {
-      const points = guide.orientation === "vertical" ? [guide.at, 0, guide.at, PAGE_HEIGHT] : [0, guide.at, PAGE_WIDTH, guide.at];
+      const points = guide.orientation === "vertical" ? [guide.at, 0, guide.at, pageHeight(this.model.page)] : [0, guide.at, PAGE_WIDTH, guide.at];
       this.layer.add(new this.konva.Line({ points, stroke: "#e0458a", strokeWidth: 1.5 / this.scale, dash: [8 / this.scale, 6 / this.scale], listening: false, name: "guide" }));
     }
     this.layer.batchDraw();
@@ -322,7 +366,8 @@ export class VisualEditorView {
     }
     const layers = el("ol", "visual-editor__layers"); layers.setAttribute("aria-label", tr("studio.visual.layers"));
     [...page.elements].reverse().forEach(element => {
-      const name = `${tr(TYPE_KEYS[element.type])}${"text" in element && element.text ? ` · ${element.text.slice(0, 24)}` : ""}${element.locked ? " 🔒" : ""}`;
+      const kind = element.name === PAGE_BASE ? tr("studio.import.baseLayer") : tr(TYPE_KEYS[element.type]);
+      const name = `${kind}${"text" in element && element.text ? ` · ${element.text.slice(0, 24)}` : ""}${element.locked ? " 🔒" : ""}`;
       const item = button("visual-editor__layer", name, () => { if (element.hidden) this.model.toggleHidden(element.id); this.model.select(element.id); });
       if (element.id === selected?.id) item.setAttribute("aria-current", "true");
       if (element.hidden) item.dataset.hidden = "true";
@@ -436,9 +481,10 @@ export class VisualEditorView {
 
   private thumbnail(page: VisualPage): HTMLCanvasElement {
     const canvas = el("canvas", "visual-editor__thumb-canvas"), ratio = 72 / PAGE_WIDTH;
-    canvas.width = 72; canvas.height = Math.round(PAGE_HEIGHT * ratio);
+    const height = pageHeight(page);
+    canvas.width = 72; canvas.height = Math.round(height * ratio);
     const ctx = canvas.getContext("2d");
-    if (ctx) { ctx.scale(ratio, ratio); ctx.fillStyle = page.background; ctx.fillRect(0, 0, PAGE_WIDTH, PAGE_HEIGHT); for (const element of page.elements) drawElement(ctx, element, this.lookup); }
+    if (ctx) { ctx.scale(ratio, ratio); ctx.fillStyle = page.background; ctx.fillRect(0, 0, PAGE_WIDTH, height); for (const element of page.elements) drawElement(ctx, element, this.lookup); }
     return canvas;
   }
 
@@ -474,17 +520,8 @@ export class VisualEditorView {
     }
   }
 
-  /** Several images at once, one full page each (pages drawn whole in another app). */
-  private async importPages(): Promise<void> {
-    this.note.textContent = "";
-    for (const file of await pickImages(true)) {
-      try {
-        const id = await this.studio.importer.import(file); await this.bitmap(id);
-        this.model.addPage(); this.model.add("image", id);
-        const image = this.model.selected; if (image) this.model.update(image.id, { x: 0, y: 0, w: PAGE_WIDTH, h: PAGE_HEIGHT });
-      } catch (error) { this.note.textContent = imageErrorText(error); }
-    }
-  }
+  /** Pages drawn whole elsewhere (pictures, a PDF, a comic archive): the page import. */
+  private async importPages(): Promise<void> { await this.importFiles(); }
 
   // ---- Keyboard and clipboard. -------------------------------------------------------------------------
 

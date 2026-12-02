@@ -6,6 +6,7 @@ import { button, el, imageErrorText, ImageUrls, labelled, pickImages, tr } from 
 import type { VisualDocument } from "../../studio/visual/VisualDocument";
 import { VisualEditorModel } from "../../studio/visual/VisualEditorModel";
 import { VisualEditorView } from "./visual/VisualEditorView";
+import type { StudioComicPreview, StudioPreviewContext } from "./StudioComicPreview";
 
 const THEME_KEYS: Readonly<Record<StudioCoverTheme, "studio.cover.theme.night" | "studio.cover.theme.sunset" | "studio.cover.theme.forest" | "studio.cover.theme.paper">> = {
   night: "studio.cover.theme.night", sunset: "studio.cover.theme.sunset", forest: "studio.cover.theme.forest", paper: "studio.cover.theme.paper",
@@ -37,20 +38,78 @@ export abstract class StudioEditor<P extends StudioProject> {
   protected abstract className(): string;
   protected abstract paintBody(): void;
 
+  /** The reading preferences and theme for "Visualizar no leitor" (set by the Estúdio's screen). */
+  private previewContext: StudioPreviewContext | null = null;
+  private preview: StudioComicPreview | null = null;
+  private exportStatus = el("p", "studio-editor__export-status");
+  public setPreviewContext(context: StudioPreviewContext | null): void { this.previewContext = context; }
+
+  /** The subclass's own buttons for the bar (the comic's "Importar páginas"). */
+  protected barActions(): HTMLElement[] { return []; }
+  /** Whether "Visualizar no leitor" applies (a comic: it opens in the comic reader). */
+  protected previewable(): boolean { return false; }
+
+  /**
+   * The editor as a design tool: one bar on top (back, the title, the save state, and the few actions
+   * that matter - Importar, Salvar, Visualizar, Exportar - with the work's details in their own window),
+   * and the work below using the whole screen. Phone: the same, the bar wraps.
+   */
   public render(): HTMLElement {
     const root = el("section", `studio-editor ${this.className()}`);
     const bar = el("header", "studio-editor__bar");
     this.status.setAttribute("role", "status"); this.status.textContent = tr("studio.project.saved");
-    bar.append(button("link-button studio-editor__back", tr("studio.project.back"), this.onBack), this.status);
     const title = el("input", "input studio-editor__title"); title.value = this.project.title; title.maxLength = 160;
+    title.setAttribute("aria-label", tr("studio.project.titleLabel"));
     title.addEventListener("input", () => { const before = this.project.title; this.project.rename(title.value); this.syncCoverText("title", before, this.project.title); this.changed(); this.coverChanged(); });
-    const author = el("input", "input"); author.value = this.project.authorName; author.maxLength = 80; author.placeholder = tr("studio.project.authorPlaceholder");
-    author.addEventListener("input", () => { const before = this.project.authorName; this.project.setAuthorName(author.value); this.syncCoverText("author", before, this.project.authorName); this.changed(); this.coverChanged(); });
+    const back = button("link-button studio-editor__back", tr("studio.project.back"), this.onBack);
+    const actions = el("div", "studio-editor__actions"); actions.setAttribute("role", "toolbar"); actions.setAttribute("aria-label", tr("studio.editor.actions"));
+    const save = button("button button--secondary studio-editor__save", tr("studio.editor.save"), () => void this.flush().then(() => { this.status.textContent = tr("studio.project.saved"); }));
+    save.title = tr("studio.editor.saveHint");
+    actions.append(...this.barActions(), save);
+    if (this.previewable()) {
+      const view = button("button button--secondary studio-editor__preview", tr("studio.preview.open"), () => void this.openPreview(view));
+      view.title = tr("studio.preview.hint");
+      actions.append(view);
+    }
+    actions.append(this.exportMenu(), button("button button--secondary studio-editor__details-button", tr("studio.editor.details"), () => this.openDetails()));
+    const head = el("div", "studio-editor__head"); head.append(back, title, this.status);
+    this.exportStatus.setAttribute("role", "status");
+    bar.append(head, actions, this.exportStatus);
     this.paintBody();
     window.addEventListener("lumeo:studio-save", this.saveNow);
-    root.append(bar, labelled(tr("studio.project.titleLabel"), title, "studio-field studio-editor__title-field"), labelled(tr("studio.project.authorLabel"), author),
-      this.body, this.coverPanel(), this.exportPanel());
+    root.append(bar, this.body);
     return root;
+  }
+
+  /** "Detalhes": the author's name and the cover, in their own window (the canvas keeps the screen). */
+  private details: HTMLDialogElement | null = null;
+  private openDetails(): void {
+    if (!this.details) {
+      const dialog = el("dialog", "catalog-genre-dialog studio-visual-dialog studio-details");
+      const panel = el("section", "catalog-genre-dialog__panel studio-visual-dialog__panel studio-details__panel");
+      const head = el("header", "studio-visual-dialog__head");
+      head.append(el("h2", "studio-panel__title", tr("studio.editor.details")), button("button button--primary", tr("studio.visual.done"), () => dialog.close()));
+      const author = el("input", "input"); author.value = this.project.authorName; author.maxLength = 80; author.placeholder = tr("studio.project.authorPlaceholder");
+      author.addEventListener("input", () => { const before = this.project.authorName; this.project.setAuthorName(author.value); this.syncCoverText("author", before, this.project.authorName); this.changed(); this.coverChanged(); });
+      panel.append(head, labelled(tr("studio.project.authorLabel"), author), this.coverPanel());
+      dialog.append(panel); document.body.append(dialog); this.details = dialog;
+    }
+    this.details.showModal();
+  }
+
+  /** "Visualizar no leitor": the comic exported now (nothing saved on the device) and opened in the comic reader. */
+  private async openPreview(trigger: HTMLButtonElement): Promise<void> {
+    if (!this.previewContext || trigger.disabled) return;
+    trigger.disabled = true; this.exportStatus.textContent = tr("studio.preview.preparing");
+    try {
+      await this.flush();
+      const file = await this.studio.exporter().export(this.project, "pdf", (done, total) => { this.exportStatus.textContent = tr("studio.export.progress", { done, total }); });
+      const { StudioComicPreview } = await import("./StudioComicPreview");
+      this.preview ??= new StudioComicPreview(this.previewContext);
+      this.exportStatus.textContent = "";
+      await this.preview.open({ bytes: file.bytes, title: this.project.title.trim() || tr("studio.project.untitled"), author: this.project.authorName.trim() },
+        () => { trigger.disabled = false; trigger.focus(); });
+    } catch { this.exportStatus.textContent = tr("studio.preview.failed"); trigger.disabled = false; }
   }
 
   /** Called by the subclass after every edit: saves a moment later, in one write. */
@@ -64,6 +123,9 @@ export abstract class StudioEditor<P extends StudioProject> {
    *  edited in the visual editor is not kept. */
   public async close(): Promise<void> {
     window.removeEventListener("lumeo:studio-save", this.saveNow);
+    this.preview?.close(); this.preview = null;
+    if (this.outsideClick) document.removeEventListener("click", this.outsideClick);
+    this.details?.close(); this.details?.remove(); this.details = null;
     if (this.timer !== null) { window.clearTimeout(this.timer); this.timer = null; }
     if (this.coverTimer !== null) { window.clearTimeout(this.coverTimer); this.coverTimer = null; }
     this.closeVisual();
@@ -179,8 +241,9 @@ export abstract class StudioEditor<P extends StudioProject> {
     return box;
   }
 
-  /** The cover preview, drawn again a moment after the last change. */
+  /** The cover preview, drawn again a moment after the last change (only once its window was opened). */
   private coverChanged(delay = 450): void {
+    if (!this.coverControls) return;
     if (this.coverTimer !== null) window.clearTimeout(this.coverTimer);
     this.coverTimer = window.setTimeout(() => void (async () => {
       this.coverTimer = null;
@@ -189,26 +252,36 @@ export abstract class StudioEditor<P extends StudioProject> {
     })(), delay);
   }
 
-  private exportPanel(): HTMLElement {
-    const box = el("section", "studio-panel studio-export");
-    box.append(el("h2", "studio-panel__title", tr("studio.export.title")), el("p", "studio-panel__note", tr("studio.export.help")));
-    const status = el("p", "studio-panel__note studio-export__status"); status.setAttribute("role", "status");
-    const actions = el("div", "studio-panel__actions");
+  /** "Exportar": a small menu with the formats of this kind of work (PDF, EPUB, CBZ); the file is saved on the device. */
+  private outsideClick: ((event: MouseEvent) => void) | null = null;
+  private exportMenu(): HTMLElement {
+    const menu = el("details", "studio-menu studio-export");
+    const summary = el("summary", "button button--primary studio-menu__button", tr("studio.export.title"));
+    const list = el("div", "studio-menu__list"); list.setAttribute("role", "menu");
+    list.append(el("p", "studio-menu__note", tr("studio.export.help")));
     const buttons: HTMLButtonElement[] = [];
     const run = (format: StudioExportFormat): void => void (async () => {
+      menu.open = false;
       buttons.forEach(item => { item.disabled = true; });
-      status.textContent = tr("studio.export.working");
+      this.exportStatus.textContent = tr("studio.export.working");
       try {
-        await this.saving;
-        const file = await this.studio.exporter().export(this.project, format, (done, total) => { status.textContent = tr("studio.export.progress", { done, total }); });
+        await this.flush();
+        const file = await this.studio.exporter().export(this.project, format, (done, total) => { this.exportStatus.textContent = tr("studio.export.progress", { done, total }); });
         const outcome = await new StudioFileSaver().save(file);
-        status.textContent = outcome === "failed" ? tr("studio.export.failed") : tr("studio.export.done", { name: file.name });
-      } catch { status.textContent = tr("studio.export.failed"); }
+        this.exportStatus.textContent = outcome === "failed" ? tr("studio.export.failed") : tr("studio.export.done", { name: file.name });
+      } catch { this.exportStatus.textContent = tr("studio.export.failed"); }
       finally { buttons.forEach(item => { item.disabled = false; }); }
     })();
-    exportFormats(this.project).forEach(format => { const item = button("button button--primary", format.toUpperCase(), () => run(format)); item.setAttribute("aria-label", tr("studio.export.as", { format: format.toUpperCase() })); buttons.push(item); actions.append(item); });
-    box.append(actions, status);
-    return box;
+    exportFormats(this.project).forEach(format => {
+      const item = button("studio-menu__item", tr("studio.export.as", { format: format.toUpperCase() }), () => run(format));
+      item.setAttribute("role", "menuitem"); item.dataset.format = format; buttons.push(item); list.append(item);
+    });
+    // A click anywhere else, or Esc, closes the menu.
+    this.outsideClick = event => { if (menu.open && !menu.contains(event.target as Node)) menu.open = false; };
+    document.addEventListener("click", this.outsideClick);
+    menu.addEventListener("keydown", event => { if (event.key === "Escape" && menu.open) { menu.open = false; summary.focus(); event.stopPropagation(); } });
+    menu.append(summary, list);
+    return menu;
   }
 
   /** Nothing written and still the "untitled" name: a project opened by mistake. One that was only named is kept. */

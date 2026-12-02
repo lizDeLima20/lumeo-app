@@ -2,7 +2,7 @@ import type { StudioImageRepository } from "../media/StudioImageStore";
 import { fitRect, wrapText } from "../render/PageGeometry";
 import type { RenderedImage } from "../render/StudioRenderer";
 import { ensureFonts } from "./StudioFonts";
-import { PAGE_HEIGHT, PAGE_WIDTH, type BalloonEl, type FontFamily, type TextStyle, type VisualDocument, type VisualElement, type VisualPage } from "./VisualDocument";
+import { PAGE_BASE, PAGE_WIDTH, pageHeight, type BalloonEl, type FontFamily, type TextStyle, type VisualDocument, type VisualElement, type VisualPage } from "./VisualDocument";
 
 /** The fonts of the editor and the exports. Literata, Comic Neue, Bangers and Courier Prime ship with
  *  the app (SIL OFL, declared in main.ts), so they draw the same offline and on every device. */
@@ -96,8 +96,9 @@ function drawBalloon(ctx: CanvasRenderingContext2D, balloon: BalloonEl): void {
     }
     ctx.closePath();
   } else {
-    const r = Math.min(h / 2, 46);
-    ctx.moveTo(r, 0); ctx.arcTo(w, 0, w, h, r); ctx.arcTo(w, h, 0, h, r); ctx.arcTo(0, h, 0, 0, r); ctx.arcTo(0, 0, w, 0, r); ctx.closePath();
+    // The classic comic speech balloon: an ellipse (what readers - and Lumeo's comic reader, which
+    // finds balloons on the page to enlarge them - recognize as speech).
+    ctx.ellipse(w / 2, h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
   }
   if (balloon.style === "thought") ctx.setLineDash([14, 10]);
   ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
@@ -107,11 +108,18 @@ function drawBalloon(ctx: CanvasRenderingContext2D, balloon: BalloonEl): void {
     if (balloon.style === "thought") {
       for (const [k, r] of [[0.35, 14], [0.7, 9]] as const) { ctx.beginPath(); ctx.ellipse(baseX + (tipX - baseX) * k, h + (tipY - h) * k, r, r * 0.8, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
     } else {
-      ctx.beginPath(); ctx.moveTo(baseX - 24, h - 3); ctx.lineTo(tipX, tipY); ctx.lineTo(baseX + 24, h - 3); ctx.closePath(); ctx.fill(); ctx.stroke();
-      ctx.fillRect(baseX - 22, h - 8, 44, 8);
+      // The tail leaves the ellipse's own edge (the shout's points sit just inside it).
+      const edge = (x: number): number => { const k = Math.max(-1, Math.min(1, (x - w / 2) / (w / 2))); return h / 2 + h / 2 * Math.sqrt(1 - k * k) * (balloon.style === "shout" ? 0.86 : 1); };
+      const left = baseX - 24, right = baseX + 24;
+      ctx.beginPath(); ctx.moveTo(left, edge(left) - 3); ctx.lineTo(tipX, tipY); ctx.lineTo(right, edge(right) - 3); ctx.closePath(); ctx.fill(); ctx.stroke();
+      // The seam where the tail meets the balloon is painted over, so the two read as one shape.
+      ctx.beginPath(); ctx.moveTo(left + 3, edge(left + 3) - 7); ctx.lineTo(right - 3, edge(right - 3) - 7); ctx.lineTo(right - 3, edge(right - 3) - 1); ctx.lineTo(left + 3, edge(left + 3) - 1); ctx.closePath(); ctx.fill();
     }
   }
-  drawText(ctx, balloon.text, balloon.textStyle, { x: 0, y: 0, width: w, height: h }, Math.min(28, w * 0.1));
+  // An ellipse holds its text in the rectangle inside it (about 70% of each side).
+  const inset = balloon.style === "caption" ? Math.min(28, w * 0.1) : Math.min(w, h) * 0.08;
+  const inner = balloon.style === "caption" ? { x: 0, y: 0, width: w, height: h } : { x: w * 0.13, y: h * 0.13, width: w * 0.74, height: h * 0.74 };
+  drawText(ctx, balloon.text, balloon.textStyle, inner, inset);
 }
 
 /**
@@ -123,20 +131,36 @@ export class SceneRenderer {
   public constructor(private readonly images: StudioImageRepository, private readonly quality = 0.88) {}
 
   public async page(page: VisualPage): Promise<RenderedImage> {
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.round(PAGE_WIDTH * SceneRenderer.SCALE); canvas.height = Math.round(PAGE_HEIGHT * SceneRenderer.SCALE);
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("CANVAS_UNAVAILABLE");
     await ensureFonts(page.elements);
     const bitmaps = await this.decode(page);
+    const height = pageHeight(page), scale = SceneRenderer.scaleFor(page, bitmaps);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(PAGE_WIDTH * scale); canvas.height = Math.round(height * scale);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) { bitmaps.forEach(bitmap => bitmap.close()); throw new Error("CANVAS_UNAVAILABLE"); }
     try {
-      ctx.scale(SceneRenderer.SCALE, SceneRenderer.SCALE);
-      ctx.fillStyle = page.background; ctx.fillRect(0, 0, PAGE_WIDTH, PAGE_HEIGHT);
+      ctx.scale(scale, scale);
+      ctx.fillStyle = page.background; ctx.fillRect(0, 0, PAGE_WIDTH, height);
       for (const element of page.elements) drawElement(ctx, element, id => bitmaps.get(id) ?? null);
     } finally { bitmaps.forEach(bitmap => bitmap.close()); }
     const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/jpeg", this.quality));
     if (!blob) throw new Error("ENCODE_FAILED");
     return { bytes: new Uint8Array(await blob.arrayBuffer()), width: canvas.width, height: canvas.height };
+  }
+
+  /** The most pixels one exported page may have (about 3200 x 4800): sharp, and still safe for a phone's memory. */
+  public static readonly MAX_PIXELS = 16_000_000;
+
+  /**
+   * Page units to pixels: 1.6 (1600 px wide, as always) for a page made in the Estúdio; an imported
+   * page keeps its art's own resolution (its base image's width), up to MAX_PIXELS.
+   */
+  public static scaleFor(page: VisualPage, bitmaps: ReadonlyMap<string, { width: number }>): number {
+    const base = page.elements.find(element => element.type === "image" && element.name === PAGE_BASE && !element.hidden);
+    const art = base && base.type === "image" ? bitmaps.get(base.imageId)?.width ?? 0 : 0;
+    const wanted = Math.max(SceneRenderer.SCALE, art / PAGE_WIDTH);
+    const limit = Math.sqrt(SceneRenderer.MAX_PIXELS / (PAGE_WIDTH * pageHeight(page)));
+    return Math.max(1, Math.min(wanted, limit));
   }
 
   public async pages(document: VisualDocument, onProgress?: (done: number, total: number) => void): Promise<RenderedImage[]> {
