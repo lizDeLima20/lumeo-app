@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { decodeMask } from "../src/reader/comic/interaction/MobileSamComicSegmentation";
 import { simplifyContour, traceMaskContour } from "../src/reader/comic/interaction/ComicShapeMask";
 import { comicPointInContour } from "../src/reader/comic/interaction/ComicSilhouette";
@@ -84,7 +85,15 @@ test("balloon-first: OCR no longer decides which balloons exist", () => {
   const plugin = readFileSync(new URL("../android/app/src/main/java/com/lumeo/reader/ComicSegmentationPlugin.java", import.meta.url), "utf8");
   assert.match(plugin, /public void segmentBalloons\(PluginCall call\)/);
   assert.match(plugin, /ComicMaskOps\.fillHoles\(mask, width, height\)/);
-  const notice = readFileSync(new URL("../android/app/src/main/assets/models/ComicBubbleDetector-NOTICE.txt", import.meta.url), "utf8");
+  // The notice the app ships (android/app/src/main/assets is never committed: the models are large) is
+  // kept as a tracked copy for the tests; where the app's asset exists, it must be the very same text,
+  // and where the model itself exists, its SHA-256 must be the one the notice declares.
+  const notice = readFileSync(new URL("./fixtures/models/ComicBubbleDetector-NOTICE.txt", import.meta.url), "utf8");
   assert.match(notice, /5fe9e4f576e49d4e7e8b0e029d6d3cdc252abd4694113e1cae120e62c931ea79/);
   assert.match(notice, /Apache License 2\.0/);
+  assert.match(notice, /File: comic_bubble_detector_v4s_int8\.onnx/);
+  const shipped = new URL("../android/app/src/main/assets/models/ComicBubbleDetector-NOTICE.txt", import.meta.url);
+  if (existsSync(shipped)) assert.equal(readFileSync(shipped, "utf8"), notice, "o aviso do app é o mesmo do teste");
+  const model = new URL("../android/app/src/main/assets/models/comic_bubble_detector_v4s_int8.onnx", import.meta.url);
+  if (existsSync(model)) assert.equal(createHash("sha256").update(readFileSync(model)).digest("hex"), "5fe9e4f576e49d4e7e8b0e029d6d3cdc252abd4694113e1cae120e62c931ea79");
 });

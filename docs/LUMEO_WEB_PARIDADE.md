@@ -207,8 +207,8 @@ Detalhes em `docs/STUDIO.md` ("Estúdio simples"). Teste em Chrome real (sem tel
 
 **Layout:** 4 idiomas × celular (390 px) e notebook (1280 px), com o início, o editor, Importar e Publicar: sem rolagem lateral e sem erros no console.
 
-**Regressão:** 1972 de 1979 testes passam. As 7 falhas também ocorrem no commit publicado `639a550`, sem as mudanças desta etapa:
-- capas do catálogo;
-- arquivo NOTICE do modelo, que só existe na pasta principal;
-- pacote da política, que só existe na pasta principal;
-- 4 da fila de moderação, que parecem depender da data.
+**Regressão:** 1979 de 1979 testes passam, numa cópia limpa (sem `artifacts/` e sem os modelos do Android). As 7 falhas antigas foram corrigidas pela causa, sem desligar testes:
+- **Capas do catálogo:** o teste procurava a regra antiga; desde `025e9e1` e `3159b55` a redução para 92% fica na moldura da capa do Explorar.
+- **Aviso do modelo de balões:** cópia versionada em `tests/fixtures/models/`. Onde o app tem o arquivo, ele precisa ser idêntico ao da cópia; onde há o modelo, o SHA-256 dele precisa ser o declarado.
+- **Pacote da política (2 testes):** `scripts/PrivacyOnlyPackage.ts` monta o pacote; o script e o teste usam a mesma classe, e o teste o grava numa pasta temporária. O pacote gerado é idêntico, byte a byte, ao anterior.
+- **Fila de moderação (4 testes):** o banco marca a fila com a hora real (`now()`) e o teste usava um relógio fixo em 2026-12-02 12:00 UTC; depois desse horário, os trabalhos ficavam "no futuro" para o worker. O teste agora usa `WallClock`: a hora real, que ainda pode ser adiantada, como em produção.

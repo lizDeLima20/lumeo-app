@@ -61,7 +61,8 @@ describe("controles sempre acessíveis no catálogo", () => {
     const catalogStyles = readFileSync("src/styles/catalog.css", "utf8");
     const collectionStyles = readFileSync("src/styles/collections.css", "utf8");
     const pt = readFileSync("src/i18n/locales/pt-BR.ts", "utf8");
-    assert.match(catalogStyles, /\.catalog-card__cover\{width:92%;justify-self:center\}/);
+    // Since 025e9e1/3159b55 the covers are reduced through their frame, only in Explorar (the personal Drive library).
+    assert.match(catalogStyles, /\.catalog\.personal-drive-library \.catalog-card__cover-frame\{width:92%;justify-self:center\}/);
     assert.match(collectionStyles, /\.drive-comic-card__cover \{ width: 92%; justify-self: center; \}/);
     assert.match(pt, /"catalog\.findBook": "Buscar"/);
   });

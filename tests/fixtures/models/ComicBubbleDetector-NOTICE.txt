@@ -1,0 +1,17 @@
+Comic text and speech-bubble detector
+
+File: comic_bubble_detector_v4s_int8.onnx
+SHA-256: 5fe9e4f576e49d4e7e8b0e029d6d3cdc252abd4694113e1cae120e62c931ea79
+Source: https://huggingface.co/ogkalu/comic-text-and-bubble-detector
+Revision: 16e8a622f91fabc6b5b65c96d32d1183f8843546 (file detector-v4-s_int8.onnx, unmodified)
+License declared by the model card: Apache License 2.0
+https://www.apache.org/licenses/LICENSE-2.0
+
+Model: RT-DETR v2, int8 dynamic quantisation, input 640 x 640, opset 18.
+Classes: 0 bubble, 1 text_bubble (text inside bubbles), 2 text_free (text outside bubbles).
+The model card states it was fine-tuned on about 11k Manga, Webtoon, Manhua and Western
+comic style images. The card does not document the licence of those training images.
+
+Use in Lumeo: runs only on the device through ONNX Runtime Android. It proposes balloon
+boxes; MobileSAM (see MobileSAM-NOTICE.txt) produces every mask. No page, box or mask
+leaves the device.

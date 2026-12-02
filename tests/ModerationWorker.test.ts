@@ -76,6 +76,17 @@ const open: PGlite[] = [], perTest: PGlite[] = [];
 after(async () => { for (const db of open.splice(0)) await db.close().catch(() => undefined); });
 afterEach(async () => { for (const db of perTest.splice(0)) await db.close().catch(() => undefined); });
 
+/**
+ * The worker's clock as in production: the real time (the database stamps the queue with its own now()),
+ * which a test can still move forward (advance) to reach re-checks and retries. A fixed date would put
+ * every job queued by the database "in the future" for the worker once that date has passed.
+ */
+class WallClock extends Clock {
+  private readonly started = Date.now();
+  public constructor() { super(Date.now()); }
+  public override now = (): number => this.at + (Date.now() - this.started);
+}
+
 class FakeDriveFiles implements DriveSource {
   public files = new Map<string, { bytes: Uint8Array; md5: string; version: string } | "NOT_FOUND" | "NOT_SHARED">();
   public async metadata(fileId: string) {
@@ -93,7 +104,7 @@ async function world() {
   migrated ??= PGlite.create().then(async db => { open.push(db); for (const file of MIGRATIONS) await db.exec(readFileSync(file, "utf8")); return db; });
   const db = await (await migrated).clone(); perTest.push(db);
   const wrap = (runner: { query: PGlite["query"] }): Sql => ({ query: async <T>(text: string, params: readonly unknown[] = []) => (await runner.query<T>(text, params as unknown[])).rows as T[], transaction: work => db.transaction(tx => work(wrap(tx))) });
-  const sql = wrap(db), clock = new Clock(Date.parse("2026-12-02T12:00:00Z")), drive = new FakeDriveFiles();
+  const sql = wrap(db), clock = new WallClock(), drive = new FakeDriveFiles();
   const handler = communityHandler({ sql: sql as never, auth: new FakeAuth(clock), now: clock.now, log: () => undefined });
   const worker = new ModerationWorker({ sql, drive, now: clock.now, log: () => undefined });
   const ok = async (uid: string, path: string, body: unknown = {}) => { const result = await call(handler, `/community${path}`, { uid, body }); assert.equal(result.status, 200, JSON.stringify(result.body)); return result.body as Record<string, any>; };

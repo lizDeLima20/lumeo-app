@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, it } from "node:test";
 import { PUBLIC_ANDROID_PRIVACY } from "../scripts/public-privacy-content";
 import { renderPublicPrivacy } from "../scripts/public-privacy";
+import { PrivacyOnlyPackage } from "../scripts/PrivacyOnlyPackage";
 
 describe("política Android na URL pública existente", () => {
   const policy = PUBLIC_ANDROID_PRIVACY;
@@ -35,9 +40,15 @@ describe("política Android na URL pública existente", () => {
     assert.match(html, /href="mailto:delima20k@gmail.com"/);
   });
 
-  it("prepara pacote isolado só da política sem código do aplicativo ou Firebase", () => {
-    const folder = "artifacts/privacy-only-publication/";
+  it("prepara pacote isolado só da política sem código do aplicativo ou Firebase", async () => {
+    // The package as the CLI (npm script prepare-public-privacy) writes it, into a temporary folder:
+    // the same files, without depending on an artifacts/ folder generated on one machine.
+    const folder = mkdtempSync(join(tmpdir(), "lumeo-privacy-")) + "/";
+    await new PrivacyOnlyPackage(html, readFileSync("scripts/public-privacy-content.ts", "utf8")).write(pathToFileURL(folder));
+    assert.deepEqual(readdirSync(folder).sort(), ["README.md", "manifest.json", "privacy.html", "route-changes.json"], "só os arquivos da política");
     const manifest = JSON.parse(readFileSync(folder + "manifest.json", "utf8"));
+    assert.equal(manifest.htmlSha256, createHash("sha256").update(html).digest("hex"));
+    assert.deepEqual([...manifest.allowedFiles].sort(), readdirSync(folder).sort());
     assert.equal(manifest.scope, "public-privacy-only");
     assert.equal(manifest.readyForProduction, false);
     assert.equal(manifest.deploymentPerformed, false);
@@ -45,6 +56,7 @@ describe("política Android na URL pública existente", () => {
     const changes = JSON.parse(readFileSync(folder + "route-changes.json", "utf8"));
     assert.deepEqual(changes.prependRewrites, [{ source: "/privacy", destination: "/privacy.html" }, { source: "/privacy/", destination: "/privacy.html" }]);
     assert.equal(manifest.deletionPage, undefined);
+    rmSync(folder, { recursive: true, force: true });
   });
 
   it("escapa conteúdo para impedir que texto da política injete HTML executável", () => {
